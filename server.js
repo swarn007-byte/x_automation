@@ -4,16 +4,29 @@ import session from 'express-session';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
+const provider = process.env.X_PROVIDER || 'direct';
+if (!['direct', 'treg'].includes(provider)) throw new Error('Set X_PROVIDER to direct or treg.');
+const useTreg = provider === 'treg';
+const tregToken = process.env.TREG_TOKEN;
+const tregOrg = process.env.TREG_ORG;
 const clientId = process.env.X_CLIENT_ID;
 const clientSecret = process.env.X_CLIENT_SECRET;
 const redirectUri = process.env.X_REDIRECT_URI || `http://${host}:${port}/auth/x/callback`;
 const origin = new URL(redirectUri).origin;
-if (!clientId || !process.env.SESSION_SECRET) {
-  throw new Error('Set X_CLIENT_ID and SESSION_SECRET in .env next to server.js.');
+if (!process.env.SESSION_SECRET || !(useTreg ? tregToken : clientId)) {
+  throw new Error(`Set SESSION_SECRET and ${useTreg ? 'TREG_TOKEN' : 'X_CLIENT_ID'} in the local .env file.`);
+}
+if (useTreg && (!['127.0.0.1', '::1'].includes(host) ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))) {
+  throw new Error('Treg mode is for a single local user. Bind to a loopback address.');
 }
 
 const app = express();
 app.disable('x-powered-by');
+app.use((req, res, next) => {
+  if (useTreg && req.get('Host') !== new URL(origin).host) return res.sendStatus(403);
+  next();
+});
 app.use(express.json({ limit: '8kb' }));
 app.use(express.static('public'));
 app.use(session({
@@ -36,16 +49,25 @@ const save = (req) => new Promise((resolve, reject) => req.session.save(err => e
 const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
 
 async function xRequest(path, token, options = {}) {
-  const upstream = await fetch(`https://api.x.com/2${path}`, {
+  const xUrl = `https://api.x.com/2${path}`;
+  const headers = useTreg
+    ? { 'X-Treg-Token': tregToken, ...(tregOrg && { 'X-Treg-Org': tregOrg }) }
+    : { Authorization: `Bearer ${token}` };
+  const upstream = await fetch(useTreg ? `https://treg.to/call/${xUrl}` : xUrl, {
     ...options,
-    headers: { Authorization: `Bearer ${token}`, ...options.headers },
+    headers: { ...headers, ...options.headers },
+    redirect: 'error',
     signal: AbortSignal.timeout(12000)
   });
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) {
     const messages = {
-      401: 'X authorization expired or was revoked. Reconnect your account.',
-      402: 'X rejected the request for billing. Check credits in the X Developer Console.',
+      401: useTreg
+        ? 'Check your Treg token and reconnect X in Treg.'
+        : 'X authorization expired or was revoked. Reconnect your account.',
+      402: useTreg
+        ? 'Billing blocked this request. Check your Treg starter credit and X connection.'
+        : 'X rejected the request for billing. Check credits in the X Developer Console.',
       403: 'X denied this action. Check app permissions and, for replies, whether the target post is eligible.',
       429: 'X rate limit reached. Wait before trying again.'
     };
@@ -58,8 +80,19 @@ async function xRequest(path, token, options = {}) {
   return payload;
 }
 
-app.get('/api/session', (req, res) => res.json({ account: req.session.account || null }));
+app.get('/api/session', (req, res) => res.json({ provider, account: req.session.account || null }));
+app.post('/api/treg/connect', async (req, res) => {
+  if (!useTreg) return res.sendStatus(404);
+  const { data } = await xRequest('/users/me');
+  if (!data?.id || !data?.username) throw new Error('Invalid X profile.');
+  await regenerate(req);
+  req.session.account = { id: data.id, username: data.username };
+  await save(req);
+  res.json({ account: req.session.account });
+});
+
 app.get('/auth/x', async (req, res) => {
+  if (useTreg) return res.redirect('https://treg.to/app#connections');
   const verifier = random();
   const state = random();
   req.session.oauth = { verifier, state, started: Date.now() };
@@ -77,6 +110,7 @@ app.get('/auth/x', async (req, res) => {
 });
 
 app.get('/auth/x/callback', async (req, res) => {
+  if (useTreg) return res.sendStatus(404);
   const oauth = req.session.oauth;
   const { state, code } = req.query;
   delete req.session.oauth;
@@ -114,7 +148,7 @@ app.post('/api/disconnect', (req, res, next) => req.session.destroy(err => {
 }));
 
 app.use(['/api/posts', '/api/replies'], (req, res, next) => {
-  if (!req.session.account || !req.session.token) return res.status(401).json({ error: 'Connect X first.' });
+  if (!req.session.account || (!useTreg && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
 

@@ -4,6 +4,7 @@ const searchButton = document.querySelector('#search-button');
 const results = document.querySelector('#results');
 const status = document.querySelector('#status');
 let account;
+let provider;
 let accountVersion = 0;
 
 function element(tag, text, className) {
@@ -45,6 +46,27 @@ function renderAccount() {
       }
     });
     accountArea.append(element('span', '@' + account.username), disconnect);
+    return;
+  }
+  if (provider === 'treg') {
+    const setup = element('a', 'Authorize X in Treg', 'button secondary');
+    setup.href = 'https://treg.to/app#connections';
+    setup.target = '_blank';
+    setup.rel = 'noopener noreferrer';
+    const connect = element('button', 'Use Treg connection');
+    connect.addEventListener('click', async () => {
+      connect.disabled = true;
+      try {
+        ({ account } = await api('/api/treg/connect', {}));
+        accountVersion++;
+        status.textContent = 'X account connected through Treg.';
+        renderAccount();
+      } catch (error) {
+        status.textContent = error.message;
+        connect.disabled = false;
+      }
+    });
+    accountArea.append(setup, connect);
     return;
   }
   const connect = element('a', 'Connect X', 'button');
@@ -131,7 +153,7 @@ searchForm.addEventListener('submit', async event => {
 });
 
 try {
-  ({ account } = await api('/api/session'));
+  ({ provider, account } = await api('/api/session'));
   renderAccount();
   const locationUrl = new URL(location.href);
   if (locationUrl.searchParams.has('auth')) {
