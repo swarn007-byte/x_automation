@@ -5,6 +5,7 @@ const results = document.querySelector('#results');
 const status = document.querySelector('#status');
 let account;
 let provider;
+let providers;
 let accountVersion = 0;
 
 function element(tag, text, className) {
@@ -26,8 +27,48 @@ async function api(path, data) {
   return body;
 }
 
+const connections = document.querySelector('#connections');
+const discovery = document.querySelector('#discovery');
+const headline = document.querySelector('#headline');
+const intro = document.querySelector('#intro');
+const tregConnect = document.querySelector('#treg-connect');
+
+tregConnect.addEventListener('click', async () => {
+  tregConnect.disabled = true;
+  status.textContent = 'Checking your Treg connection…';
+  try {
+    ({ account } = await api('/api/treg/connect', {}));
+    provider = 'treg';
+    accountVersion++;
+    status.textContent = '';
+    renderAccount();
+    document.querySelector('#query').focus();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    tregConnect.disabled = false;
+  }
+});
+
+function renderProviders() {
+  for (const name of ['direct', 'treg']) {
+    const ready = Boolean(providers[name]);
+    const badge = document.querySelector('#' + name + '-status');
+    badge.textContent = ready ? 'Configured' : 'Setup needed';
+    badge.classList.toggle('ready', ready);
+    document.querySelector('#' + name + '-setup').hidden = ready;
+    document.querySelector('#' + name + '-connect').hidden = !ready;
+  }
+}
+
 function renderAccount() {
   accountArea.replaceChildren();
+  connections.hidden = Boolean(account);
+  discovery.hidden = !account;
+  headline.replaceChildren(document.createTextNode(account ? 'Find events on X' : 'Connect X'), element('span', '.'));
+  intro.textContent = account
+    ? 'Search recent posts and reply from your connected account.'
+    : 'Connect your account to discover event posts and reply directly from your workspace.';
   searchButton.disabled = !account;
   if (account) {
     const disconnect = element('button', 'Disconnect', 'secondary');
@@ -45,33 +86,11 @@ function renderAccount() {
         disconnect.disabled = false;
       }
     });
-    accountArea.append(element('span', '@' + account.username), disconnect);
+    const label = provider === 'treg' ? 'Treg' : 'Official X API';
+    accountArea.append(element('span', label, 'handle'), element('span', '@' + account.username, 'identity'), disconnect);
     return;
   }
-  if (provider === 'treg') {
-    const setup = element('a', 'Authorize X in Treg', 'button secondary');
-    setup.href = 'https://treg.to/app#connections';
-    setup.target = '_blank';
-    setup.rel = 'noopener noreferrer';
-    const connect = element('button', 'Use Treg connection');
-    connect.addEventListener('click', async () => {
-      connect.disabled = true;
-      try {
-        ({ account } = await api('/api/treg/connect', {}));
-        accountVersion++;
-        status.textContent = 'X account connected through Treg.';
-        renderAccount();
-      } catch (error) {
-        status.textContent = error.message;
-        connect.disabled = false;
-      }
-    });
-    accountArea.append(setup, connect);
-    return;
-  }
-  const connect = element('a', 'Connect X', 'button');
-  connect.href = '/auth/x';
-  accountArea.append(connect);
+
 }
 
 function renderPost(post) {
@@ -153,15 +172,16 @@ searchForm.addEventListener('submit', async event => {
 });
 
 try {
-  ({ provider, account } = await api('/api/session'));
+  ({ providers, provider, account } = await api('/api/session'));
+  renderProviders();
   renderAccount();
   const locationUrl = new URL(location.href);
   if (locationUrl.searchParams.has('auth')) {
     status.textContent = 'X connection did not complete. Try connecting again.';
     locationUrl.searchParams.delete('auth');
     history.replaceState(null, '', locationUrl);
-  } else if (!account) {
-    status.textContent = 'Connect an account to start searching.';
+  } else {
+    status.textContent = '';
   }
 } catch (error) {
   status.textContent = error.message;

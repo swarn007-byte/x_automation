@@ -4,27 +4,23 @@ import session from 'express-session';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
-const provider = process.env.X_PROVIDER || 'direct';
-if (!['direct', 'treg'].includes(provider)) throw new Error('Set X_PROVIDER to direct or treg.');
-const useTreg = provider === 'treg';
 const tregToken = process.env.TREG_TOKEN;
 const tregOrg = process.env.TREG_ORG;
 const clientId = process.env.X_CLIENT_ID;
 const clientSecret = process.env.X_CLIENT_SECRET;
 const redirectUri = process.env.X_REDIRECT_URI || `http://${host}:${port}/auth/x/callback`;
 const origin = new URL(redirectUri).origin;
-if (!process.env.SESSION_SECRET || !(useTreg ? tregToken : clientId)) {
-  throw new Error(`Set SESSION_SECRET and ${useTreg ? 'TREG_TOKEN' : 'X_CLIENT_ID'} in the local .env file.`);
-}
-if (useTreg && (!['127.0.0.1', '::1'].includes(host) ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))) {
-  throw new Error('Treg mode is for a single local user. Bind to a loopback address.');
-}
+const providers = {
+  direct: Boolean(clientId),
+  treg: Boolean(tregToken && ['127.0.0.1', '::1'].includes(host) &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
+};
+if (!process.env.SESSION_SECRET) throw new Error('Set SESSION_SECRET in the local .env file.');
 
 const app = express();
 app.disable('x-powered-by');
 app.use((req, res, next) => {
-  if (useTreg && req.get('Host') !== new URL(origin).host) return res.sendStatus(403);
+  if (providers.treg && req.get('Host') !== new URL(origin).host) return res.sendStatus(403);
   next();
 });
 app.use(express.json({ limit: '8kb' }));
@@ -48,7 +44,8 @@ const random = () => crypto.randomBytes(32).toString('base64url');
 const save = (req) => new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
 const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
 
-async function xRequest(path, token, options = {}) {
+async function xRequest(provider, path, token, options = {}) {
+  const useTreg = provider === 'treg';
   const xUrl = `https://api.x.com/2${path}`;
   const headers = useTreg
     ? { 'X-Treg-Token': tregToken, ...(tregOrg && { 'X-Treg-Org': tregOrg }) }
@@ -80,19 +77,20 @@ async function xRequest(path, token, options = {}) {
   return payload;
 }
 
-app.get('/api/session', (req, res) => res.json({ provider, account: req.session.account || null }));
+app.get('/api/session', (req, res) => res.json({ providers, provider: req.session.provider || null, account: req.session.account || null }));
 app.post('/api/treg/connect', async (req, res) => {
-  if (!useTreg) return res.sendStatus(404);
-  const { data } = await xRequest('/users/me');
+  if (!providers.treg) return res.status(503).json({ error: 'Configure TREG_TOKEN for local access first.' });
+  const { data } = await xRequest('treg', '/users/me');
   if (!data?.id || !data?.username) throw new Error('Invalid X profile.');
   await regenerate(req);
+  req.session.provider = 'treg';
   req.session.account = { id: data.id, username: data.username };
   await save(req);
   res.json({ account: req.session.account });
 });
 
 app.get('/auth/x', async (req, res) => {
-  if (useTreg) return res.redirect('https://treg.to/app#connections');
+  if (!providers.direct) return res.redirect('/?auth=unconfigured');
   const verifier = random();
   const state = random();
   req.session.oauth = { verifier, state, started: Date.now() };
@@ -110,7 +108,7 @@ app.get('/auth/x', async (req, res) => {
 });
 
 app.get('/auth/x/callback', async (req, res) => {
-  if (useTreg) return res.sendStatus(404);
+  if (!providers.direct) return res.redirect('/?auth=unconfigured');
   const oauth = req.session.oauth;
   const { state, code } = req.query;
   delete req.session.oauth;
@@ -131,8 +129,9 @@ app.get('/auth/x/callback', async (req, res) => {
     if (!response.ok) return res.redirect('/?auth=failed');
     const tokens = await response.json();
     if (typeof tokens.access_token !== 'string') return res.redirect('/?auth=failed');
-    const { data } = await xRequest('/users/me', tokens.access_token);
+    const { data } = await xRequest('direct', '/users/me', tokens.access_token);
     await regenerate(req);
+    req.session.provider = 'direct';
     req.session.token = tokens.access_token;
     req.session.account = { id: data.id, username: data.username };
     await save(req);
@@ -148,7 +147,8 @@ app.post('/api/disconnect', (req, res, next) => req.session.destroy(err => {
 }));
 
 app.use(['/api/posts', '/api/replies'], (req, res, next) => {
-  if (!req.session.account || (!useTreg && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
+  if (!req.session.account || !Object.hasOwn(providers, req.session.provider) || !providers[req.session.provider] ||
+      (req.session.provider === 'direct' && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
 
@@ -158,7 +158,7 @@ app.get('/api/posts', async (req, res) => {
   const params = new URLSearchParams({
     query, max_results: '10', expansions: 'author_id', 'tweet.fields': 'created_at', 'user.fields': 'name,username'
   });
-  const result = await xRequest(`/tweets/search/recent?${params}`, req.session.token);
+  const result = await xRequest(req.session.provider, `/tweets/search/recent?${params}`, req.session.token);
   const users = new Map((result.includes?.users || []).map(user => [user.id, user]));
   const posts = (result.data || []).map(post => {
     const author = users.get(post.author_id);
@@ -173,7 +173,7 @@ app.post('/api/replies', async (req, res) => {
       typeof text !== 'string' || !text.trim() || [...text.trim()].length > 280) {
     return res.status(400).json({ error: 'Provide a valid target and a reply of 1 to 280 characters.' });
   }
-  const result = await xRequest('/tweets', req.session.token, {
+  const result = await xRequest(req.session.provider, '/tweets', req.session.token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text: text.trim(), reply: { in_reply_to_tweet_id: targetId } })

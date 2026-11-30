@@ -3,23 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>X Event Search · Polluxa</title>
+  <meta name="theme-color" content="#17172b">
+  <title>Polluxa · X Workspace</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><div class="shell bar"><span class="brand">Polluxa<span class="dot">.</span></span><div class="account" id="account"></div></div></header>
+  <header class="topbar">
+    <div class="shell bar">
+      <div class="wordmark"><span class="brand-mark" aria-hidden="true">✦</span> Polluxa<span class="product">X Workspace</span></div>
+      <div class="account" id="account"></div>
+    </div>
+  </header>
   <main class="shell">
-    <h1>Find events on X</h1>
-    <p class="intro">Search recent posts and reply from your connected account.</p>
-    <form id="search" class="search-panel">
-      <label for="query">Search posts</label>
-      <div class="field-row">
-        <input id="query" name="query" value="Singapore events" placeholder="Try Singapore events" maxlength="512" required>
-        <button id="search-button" disabled>Search</button>
+    <section class="hero">
+      <div class="hero-copy">
+        <h1 id="headline">Connect X<span>.</span></h1>
+        <p id="intro">Connect your account to discover event posts and reply directly from your workspace.</p>
       </div>
-    </form>
-    <p id="status" role="status" aria-live="polite"></p>
+      <div class="hero-art" aria-hidden="true"><span class="orbit"></span><span class="orbit"></span><span class="orbit"></span><span class="x-mark">𝕏</span><i></i><i></i></div>
+    </section>
+    <section id="connections" aria-labelledby="providers-heading" hidden>
+      <div class="section-head"><h2 id="providers-heading">Choose a connection</h2></div>
+      <div class="providers">
+        <article class="provider">
+          <div class="card-top"><span class="provider-icon direct-icon" aria-hidden="true">𝕏</span><span id="direct-status" class="availability"></span></div>
+          <h3>Official X API</h3>
+          <p>Authorize directly with X using your own X Developer App.</p>
+          <a id="direct-connect" class="button primary" href="/auth/x">Connect with X <span aria-hidden="true">↗</span></a>
+          <p id="direct-setup" class="setup" hidden>Set <code>X_CLIENT_ID</code> in the local <code>.env</code>.</p>
+        </article>
+        <article class="provider">
+          <div class="card-top"><span class="provider-icon treg-icon" aria-hidden="true">t</span><span id="treg-status" class="availability"></span></div>
+          <h3>Treg</h3>
+          <p>Use an X account already authorized in your Treg workspace.</p>
+          <button id="treg-connect" class="primary" type="button">Use Treg connection <span aria-hidden="true">→</span></button>
+          <p id="treg-setup" class="setup" hidden>Set <code>TREG_TOKEN</code> in the local <code>.env</code>.</p>
+          <a class="authorize" href="https://treg.to/app#connections" target="_blank" rel="noopener noreferrer">Authorize X in Treg <span aria-hidden="true">↗</span></a>
+        </article>
+      </div>
+    </section>
+    <section id="discovery" aria-label="Post discovery" hidden>
+      <form id="search" class="search-panel">
+        <label for="query">Search recent posts</label>
+        <div class="field-row">
+          <input id="query" name="query" value="Singapore events" placeholder="Try Singapore events" maxlength="512" required>
+          <button id="search-button" class="primary" disabled>Search</button>
+        </div>
+      </form>
+    </section>
+    <p id="status" role="status" aria-live="polite">Loading workspace…</p>
     <section id="results" aria-label="Search results"></section>
   </main>
 </body>
