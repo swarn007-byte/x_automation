@@ -132,13 +132,21 @@ export function createInbox(xRequest) {
     if (comment?.author_id !== req.session.account.id || !isId(parentId(comment))) {
       return res.status(400).json({ error: 'Use a reply that you published from the connected account.' });
     }
-    const { data: parent } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id`);
+    const { data: parent, includes } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id&expansions=author_id`);
     if (!parent?.author_id || parent.author_id === req.session.account.id) {
       return res.status(400).json({ error: 'Choose a comment you left on another account’s post.' });
     }
-    data.tracked.set(id, { id, authorId: parent.author_id, seed: {
-      id, text: comment.text || '', date: comment.created_at || new Date().toISOString(), outgoing: true
-    } });
+    const handle = includes?.users?.find(user => user.id === parent.author_id)?.username;
+    const seed = {
+      id, text: comment.text || '', date: comment.created_at || new Date().toISOString(),
+      outgoing: true, url: statusUrl(id)
+    };
+    const threadId = 'post-' + id;
+    data.tracked.set(id, { id, authorId: parent.author_id, handle, threadId, seed });
+    data.threads.set(threadId, {
+      id: threadId, kind: 'public', authorId: parent.author_id, handle,
+      messages: [seed], unread: 0, updated: seed.date
+    });
     data.lastSync = 0;
     data.publicCursor = undefined;
     data.publicPage = undefined;
@@ -190,7 +198,7 @@ export function createInbox(xRequest) {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const length = thread.kind === 'public' ? 280 : 10000;
     if (!text || [...text].length > length) return res.status(400).json({ error: `Enter 1 to ${length} characters.` });
-    if (req.body?.targetId !== thread.targetId) return res.status(409).json({ error: 'A new message arrived. Refresh the conversation and try again.' });
+    if (!thread.targetId || req.body?.targetId !== thread.targetId) return res.status(409).json({ error: 'A new message arrived. Refresh the conversation and try again.' });
     const targetId = thread.targetId;
     const result = thread.kind === 'public'
       ? await request(req, '/tweets', requestBody({ text, reply: { in_reply_to_tweet_id: targetId } }))

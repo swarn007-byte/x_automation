@@ -46,7 +46,7 @@ export function createInbox(api) {
       const button = make('button', '', 'conversation');
       button.type = 'button';
       button.setAttribute('aria-current', String(thread.id === active));
-      button.append(make('strong', name(thread)), make('span', type(thread) + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
+      button.append(make('strong', name(thread)), make('span', (thread.targetId ? type(thread) : 'Waiting for reply') + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
       button.addEventListener('click', () => openThread(thread.id));
       item.append(button);
       return item;
@@ -56,7 +56,8 @@ export function createInbox(api) {
     get('#chat-empty').hidden = Boolean(thread);
     if (!thread) return;
     get('#chat-title').textContent = name(thread);
-    get('#chat-kind').textContent = type(thread);
+    get('#chat-kind').textContent = thread.targetId ? type(thread) : 'Waiting for reply';
+    form.hidden = !thread.targetId;
     follow.textContent = thread.follow || 'Follow';
     follow.disabled = Boolean(thread.follow) || follow.dataset.busy === 'true';
     field.maxLength = thread.kind === 'dm' ? 10000 : 280;
@@ -117,6 +118,7 @@ export function createInbox(api) {
     show(true);
     toast.hidden = true;
     render();
+    if (!next.targetId) return;
     const version = generation;
     try {
       await api(route(id, 'read'), { targetId: next.targetId });
