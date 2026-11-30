@@ -4,15 +4,12 @@ import session from 'express-session';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
-const mode = process.env.APP_MODE || 'demo';
-if (!['demo', 'live'].includes(mode)) throw new Error('APP_MODE must be demo or live.');
-const demo = mode === 'demo';
 const clientId = process.env.X_CLIENT_ID;
 const clientSecret = process.env.X_CLIENT_SECRET;
 const redirectUri = process.env.X_REDIRECT_URI || `http://${host}:${port}/auth/x/callback`;
 const origin = new URL(redirectUri).origin;
-if (!demo && (!clientId || !process.env.SESSION_SECRET)) {
-  throw new Error('Live mode requires X_CLIENT_ID and SESSION_SECRET.');
+if (!clientId || !process.env.SESSION_SECRET) {
+  throw new Error('Set X_CLIENT_ID and SESSION_SECRET in .env next to server.js.');
 }
 
 const app = express();
@@ -21,7 +18,7 @@ app.use(express.json({ limit: '8kb' }));
 app.use(express.static('public'));
 app.use(session({
   name: 'x_prototype_sid',
-  secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  secret: process.env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
   cookie: { httpOnly: true, sameSite: 'lax', secure: origin.startsWith('https:'), maxAge: 2 * 60 * 60 * 1000 }
@@ -35,12 +32,6 @@ app.use('/api', (req, res, next) => {
 });
 
 const random = () => crypto.randomBytes(32).toString('base64url');
-const demoPosts = [
-  { id: '10001', username: 'FoundersSG', name: 'Founders Singapore', text: '@polluxa_demo, joining the Singapore founders meetup? Reply if you’d like the agenda.', eligible: true },
-  { id: '10002', username: 'SGTech', name: 'Singapore Tech Community', text: 'Singapore startup events this week include an AI workshop and a networking evening.', eligible: false },
-  { id: '10003', username: 'ProductCircle', name: 'Product Circle', text: 'Singapore product meetup: an evening of talks and demos for builders.', eligible: false }
-];
-
 const save = (req) => new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
 const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
 
@@ -67,9 +58,8 @@ async function xRequest(path, token, options = {}) {
   return payload;
 }
 
-app.get('/api/session', (req, res) => res.json({ mode, account: req.session.account || null }));
+app.get('/api/session', (req, res) => res.json({ account: req.session.account || null }));
 app.get('/auth/x', async (req, res) => {
-  if (demo) return res.redirect('/');
   const verifier = random();
   const state = random();
   req.session.oauth = { verifier, state, started: Date.now() };
@@ -87,7 +77,6 @@ app.get('/auth/x', async (req, res) => {
 });
 
 app.get('/auth/x/callback', async (req, res) => {
-  if (demo) return res.redirect('/');
   const oauth = req.session.oauth;
   const { state, code } = req.query;
   delete req.session.oauth;
@@ -119,29 +108,19 @@ app.get('/auth/x/callback', async (req, res) => {
   }
 });
 
-app.post('/api/demo/connect', async (req, res) => {
-  if (!demo) return res.sendStatus(404);
-  await regenerate(req);
-  req.session.account = { id: 'demo', username: 'polluxa_demo' };
-  res.json({ account: req.session.account });
-});
 app.post('/api/disconnect', (req, res, next) => req.session.destroy(err => {
   if (err) return next(err);
   res.clearCookie('x_prototype_sid').sendStatus(204);
 }));
 
 app.use(['/api/posts', '/api/replies'], (req, res, next) => {
-  if (!req.session.account || (!demo && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
+  if (!req.session.account || !req.session.token) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
 
 app.get('/api/posts', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!query || query.length > 512) return res.status(400).json({ error: 'Enter a search query of 1 to 512 characters.' });
-  if (demo) {
-    const terms = query.toLowerCase().match(/[a-z0-9]+/g) || [];
-    return res.json({ posts: demoPosts.filter(post => terms.some(term => post.text.toLowerCase().includes(term))) });
-  }
   const params = new URLSearchParams({
     query, max_results: '10', expansions: 'author_id', 'tweet.fields': 'created_at', 'user.fields': 'name,username'
   });
@@ -160,12 +139,6 @@ app.post('/api/replies', async (req, res) => {
       typeof text !== 'string' || !text.trim() || [...text.trim()].length > 280) {
     return res.status(400).json({ error: 'Provide a valid target and a reply of 1 to 280 characters.' });
   }
-  if (demo) {
-    if (!demoPosts.some(post => post.id === targetId && post.eligible)) {
-      return res.status(403).json({ error: 'This sample post is not eligible. Try the founders meetup post.' });
-    }
-    return res.status(201).json({ demo: true });
-  }
   const result = await xRequest('/tweets', req.session.token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -183,4 +156,4 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: message });
 });
 
-app.listen(port, host, () => console.log(`X prototype (${mode}): ${origin}`));
+app.listen(port, host, () => console.log(`X prototype: ${origin}`));

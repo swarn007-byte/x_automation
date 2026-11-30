@@ -3,8 +3,6 @@ const searchForm = document.querySelector('#search');
 const searchButton = document.querySelector('#search-button');
 const results = document.querySelector('#results');
 const status = document.querySelector('#status');
-const modeNote = document.querySelector('#mode-note');
-let mode;
 let account;
 let accountVersion = 0;
 
@@ -30,8 +28,6 @@ async function api(path, data) {
 function renderAccount() {
   accountArea.replaceChildren();
   searchButton.disabled = !account;
-  modeNote.hidden = mode !== 'demo';
-  modeNote.textContent = 'Demo mode. Sample posts and replies stay in this prototype.';
   if (account) {
     const disconnect = element('button', 'Disconnect', 'secondary');
     disconnect.addEventListener('click', async () => {
@@ -51,25 +47,8 @@ function renderAccount() {
     accountArea.append(element('span', '@' + account.username), disconnect);
     return;
   }
-  if (mode === 'live') {
-    const connect = element('a', 'Connect X', 'button');
-    connect.href = '/auth/x';
-    accountArea.append(connect);
-    return;
-  }
-  const connect = element('button', 'Connect demo account');
-  connect.addEventListener('click', async () => {
-    connect.disabled = true;
-    try {
-      ({ account } = await api('/api/demo/connect', {}));
-      accountVersion++;
-      status.textContent = 'Demo account connected. Try a search.';
-      renderAccount();
-    } catch (error) {
-      status.textContent = error.message;
-      connect.disabled = false;
-    }
-  });
+  const connect = element('a', 'Connect X', 'button');
+  connect.href = '/auth/x';
   accountArea.append(connect);
 }
 
@@ -98,7 +77,7 @@ function renderPost(post) {
   field.maxLength = 280;
   const label = element('label', 'Reply as @' + account.username);
   label.htmlFor = field.id;
-  const publish = element('button', mode === 'demo' ? 'Send demo reply' : 'Publish on X');
+  const publish = element('button', 'Publish on X');
   const feedback = element('p', undefined, 'feedback');
   feedback.setAttribute('role', 'status');
   const actions = element('div', undefined, 'actions');
@@ -115,14 +94,11 @@ function renderPost(post) {
     feedback.textContent = 'Sending reply…';
     try {
       const result = await api('/api/replies', { targetId: post.id, text: field.value });
-      if (result.demo) feedback.textContent = 'Demo reply accepted.';
-      else {
-        const link = element('a', 'View published reply');
-        link.href = result.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        feedback.replaceChildren(link);
-      }
+      const link = element('a', 'View published reply');
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      feedback.replaceChildren(link);
       field.value = '';
     } catch (error) {
       feedback.textContent = error.message;
@@ -155,7 +131,7 @@ searchForm.addEventListener('submit', async event => {
 });
 
 try {
-  ({ mode, account } = await api('/api/session'));
+  ({ account } = await api('/api/session'));
   renderAccount();
   const locationUrl = new URL(location.href);
   if (locationUrl.searchParams.has('auth')) {
