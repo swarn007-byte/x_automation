@@ -59,30 +59,48 @@ export function createInbox(xRequest) {
 
   async function publicReplies(req, data) {
     if (!data.tracked.size) return;
-    const query = new URLSearchParams({
-      query: `to:${req.session.account.username} is:reply`, max_results: '100',
-      expansions: 'author_id', 'tweet.fields': 'created_at,referenced_tweets'
-    });
-    if (data.publicCursor) query.set('since_id', data.publicCursor);
-    if (data.publicPage) query.set('next_token', data.publicPage);
-    const result = await request(req, '/tweets/search/recent?' + query);
-    data.publicNewest ||= result.meta?.newest_id;
-    data.publicPage = result.meta?.next_token;
-    if (!data.publicPage) {
-      data.publicCursor = data.publicNewest || data.publicCursor;
-      data.publicNewest = undefined;
+    const trackedSnapshot = new Map(data.tracked);
+    const ids = [...new Set([...trackedSnapshot.values()].map(entry => entry.conversationId))];
+    const scopes = [];
+    for (let offset = 0; offset < ids.length; offset += 10) {
+      scopes.push(ids.slice(offset, offset + 10).map(id => 'conversation_id:' + id).join(' OR '));
     }
-    const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
-    for (const post of [...(result.data || [])].reverse()) {
-      const tracked = data.tracked.get(parentId(post));
-      if (!tracked || tracked.authorId !== post.author_id) continue;
-      add(data, {
-        id: tracked.threadId || 'post-' + tracked.id, kind: 'public',
-        authorId: post.author_id, handle: users.get(post.author_id) || tracked.handle, seed: tracked.seed,
-        // The notification names the source post. The message ID is the next reply target.
-        text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
+    const cursors = data.publicSearches ||= new Map();
+    for (const key of cursors.keys()) if (!scopes.includes(key)) cursors.delete(key);
+    const results = await Promise.allSettled(scopes.map(async scope => {
+      const cursor = cursors.get(scope) || {};
+      const query = new URLSearchParams({
+        query: `(${scope}) is:reply`, max_results: '100',
+        expansions: 'author_id', 'tweet.fields': 'author_id,created_at,referenced_tweets'
       });
+      if (cursor.since) query.set('since_id', cursor.since);
+      if (cursor.page) query.set('next_token', cursor.page);
+      const result = await request(req, '/tweets/search/recent?' + query);
+      cursor.newest ||= result.meta?.newest_id;
+      cursor.page = result.meta?.next_token;
+      if (!cursor.page) {
+        cursor.since = cursor.newest || cursor.since;
+        cursor.newest = undefined;
+      }
+      cursors.set(scope, cursor);
+      return result;
+    }));
+    for (const { status, value: result } of results) {
+      if (status !== 'fulfilled') continue;
+      const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
+      for (const post of [...(result.data || [])].reverse()) {
+        const tracked = trackedSnapshot.get(parentId(post));
+        if (!tracked || tracked.authorId !== post.author_id) continue;
+        add(data, {
+          id: tracked.threadId || 'post-' + tracked.id, kind: 'public',
+          authorId: post.author_id, handle: users.get(post.author_id) || tracked.handle, seed: tracked.seed,
+          // The notification names the source post. The message ID is the next reply target.
+          text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
+        });
+      }
     }
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   async function directMessages(req, data) {
@@ -127,30 +145,30 @@ export function createInbox(xRequest) {
     const data = state(req);
     if (data.tracked.has(id)) return res.status(200).json({ tracked: data.tracked.size });
     if (data.tracked.size >= 30) return res.status(400).json({ error: 'This local session can track up to 30 comments.' });
-    const fields = 'tweet.fields=author_id,referenced_tweets,created_at';
+    const fields = 'tweet.fields=author_id,referenced_tweets,created_at,conversation_id';
     const { data: comment } = await request(req, `/tweets/${id}?${fields}`);
     if (comment?.author_id !== req.session.account.id || !isId(parentId(comment))) {
       return res.status(400).json({ error: 'Use a reply that you published from the connected account.' });
     }
-    const { data: parent, includes } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id&expansions=author_id`);
+    const { data: parent, includes } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id,conversation_id&expansions=author_id`);
     if (!parent?.author_id || parent.author_id === req.session.account.id) {
       return res.status(400).json({ error: 'Choose a comment you left on another account’s post.' });
     }
+    const conversationId = comment.conversation_id || parent.conversation_id || parent.id;
+    if (!isId(conversationId)) return res.status(502).json({ error: 'X did not return the conversation ID for this comment.' });
     const handle = includes?.users?.find(user => user.id === parent.author_id)?.username;
     const seed = {
       id, text: comment.text || '', date: comment.created_at || new Date().toISOString(),
       outgoing: true, url: statusUrl(id)
     };
     const threadId = 'post-' + id;
-    data.tracked.set(id, { id, authorId: parent.author_id, handle, threadId, seed });
+    data.tracked.set(id, { id, authorId: parent.author_id, handle, threadId, conversationId, seed });
     data.threads.set(threadId, {
       id: threadId, kind: 'public', authorId: parent.author_id, handle,
       messages: [seed], unread: 0, updated: seed.date
     });
     data.lastSync = 0;
-    data.publicCursor = undefined;
-    data.publicPage = undefined;
-    data.publicNewest = undefined;
+    data.publicSearches = new Map();
     res.status(201).json({ tracked: data.tracked.size });
   });
 
@@ -210,10 +228,11 @@ export function createInbox(xRequest) {
     thread.updated = date;
     if (thread.kind === 'public') {
       // Keep tracking a conversation after responding to it.
-      const old = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
-      if (old) data.tracked.delete(old.id);
-      else data.tracked.delete(thread.id.slice(5));
-      data.tracked.set(id, { id, authorId: thread.authorId, handle: thread.handle, threadId: thread.id });
+      const tracked = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
+      if (tracked && data.tracked.get(tracked.id) === tracked) {
+        data.tracked.delete(tracked.id);
+        data.tracked.set(id, { ...tracked, id });
+      }
     }
     res.status(201).json({ thread });
   });
