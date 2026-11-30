@@ -1,0 +1,32 @@
+:root { color-scheme: light; font-family: system-ui, sans-serif; background: #f8f6ef; color: #192b25; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.shell { max-width: 850px; padding-inline: 24px; margin: auto; }
+header { background: #172c25; color: #f9f7ed; }
+.bar, .account, .field-row, .post-head, .actions { display: flex; align-items: center; gap: 12px; }
+.bar { min-height: 70px; justify-content: space-between; }
+.brand { font-weight: 750; font-size: 22px; letter-spacing: -.04em; }
+.dot { color: #a8d7b9; }
+.account { flex-wrap: wrap; justify-content: end; }
+main { padding-block: clamp(34px, 8vw, 76px); }
+h1 { font: 400 clamp(42px, 8vw, 72px)/1 Georgia, serif; letter-spacing: -.06em; margin: 0 0 12px; }
+.intro { color: #445852; margin: 0 0 24px; }
+#mode-note { color: #3c594c; font-size: .9rem; }
+.search-panel, .post { background: #fffefa; border: 1px solid #d8ded3; border-radius: 14px; padding: 20px; }
+label { display: block; margin-bottom: 8px; font-size: .9rem; font-weight: 650; }
+input, textarea { width: 100%; min-width: 0; font: inherit; border: 1px solid #93a89d; border-radius: 8px; padding: 11px; background: white; color: inherit; }
+textarea { resize: vertical; min-height: 90px; }
+button, .button { font: inherit; font-weight: 640; border: 1px solid transparent; border-radius: 8px; padding: 10px 15px; cursor: pointer; background: #236348; color: white; text-decoration: none; white-space: nowrap; }
+.secondary { background: transparent; border-color: #8aa697; color: inherit; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #528b76; outline-offset: 3px; }
+#status { min-height: 24px; color: #445852; }
+#results { display: grid; gap: 14px; }
+.post-head { justify-content: space-between; flex-wrap: wrap; }
+.handle { color: #52655d; font-size: .88rem; margin-left: 8px; }
+.post-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+a { color: #216248; }
+.composer { margin-top: 16px; }
+.actions { flex-wrap: wrap; margin-top: 8px; }
+.feedback { margin: 8px 0 0; }
+[hidden] { display: none !important; }

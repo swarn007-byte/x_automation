@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X Event Search · Polluxa</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div class="shell bar"><span class="brand">Polluxa<span class="dot">.</span></span><div class="account" id="account"></div></div></header>
+  <main class="shell">
+    <h1>Find events on X</h1>
+    <p class="intro">Search recent posts and reply from your connected account.</p>
+    <p id="mode-note" hidden></p>
+    <form id="search" class="search-panel">
+      <label for="query">Search posts</label>
+      <div class="field-row">
+        <input id="query" name="query" value="Singapore events" placeholder="Try Singapore events" maxlength="512" required>
+        <button id="search-button" disabled>Search</button>
+      </div>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="results" aria-label="Search results"></section>
+  </main>
+</body>
+</html>

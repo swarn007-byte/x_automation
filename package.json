@@ -1,0 +1,9 @@
+{
+  "name": "x-automation-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node --env-file-if-exists=.env server.js" },
+  "dependencies": { "express": "^5.1.0", "express-session": "^1.18.2" }
+}
