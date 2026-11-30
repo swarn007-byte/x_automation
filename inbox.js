@@ -58,10 +58,10 @@ export function createInbox(xRequest) {
   }
 
   async function publicReplies(req, data) {
-    if (!data.tracked.size) return;
     const trackedSnapshot = new Map(data.tracked);
     const ids = [...new Set([...trackedSnapshot.values()].map(entry => entry.conversationId))];
-    const scopes = [];
+    const automaticScope = 'to:' + req.session.account.username;
+    const scopes = [automaticScope];
     for (let offset = 0; offset < ids.length; offset += 10) {
       scopes.push(ids.slice(offset, offset + 10).map(id => 'conversation_id:' + id).join(' OR '));
     }
@@ -71,7 +71,8 @@ export function createInbox(xRequest) {
       const cursor = cursors.get(scope) || {};
       const query = new URLSearchParams({
         query: `(${scope}) is:reply`, max_results: '100',
-        expansions: 'author_id', 'tweet.fields': 'author_id,created_at,referenced_tweets'
+        expansions: 'author_id,referenced_tweets.id',
+        'tweet.fields': 'author_id,conversation_id,created_at,in_reply_to_user_id,referenced_tweets'
       });
       if (cursor.since) query.set('since_id', cursor.since);
       if (cursor.page) query.set('next_token', cursor.page);
@@ -83,18 +84,30 @@ export function createInbox(xRequest) {
         cursor.newest = undefined;
       }
       cursors.set(scope, cursor);
-      return result;
+      return { result, automatic: scope === automaticScope };
     }));
-    for (const { status, value: result } of results) {
+    for (const { status, value } of results) {
       if (status !== 'fulfilled') continue;
+      const { result, automatic } = value;
+      const parents = new Map((result.includes?.tweets || []).map(post => [post.id, post]));
       const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
       for (const post of [...(result.data || [])].reverse()) {
-        const tracked = trackedSnapshot.get(parentId(post));
-        if (!tracked || tracked.authorId !== post.author_id) continue;
+        const parent = parentId(post);
+        if (!isId(parent) || !isId(post.author_id) || post.author_id === req.session.account.id) continue;
+        const tracked = trackedSnapshot.get(parent);
+        const original = parents.get(parent);
+        const ownComment = original?.author_id === req.session.account.id ||
+          (!original?.author_id && post.in_reply_to_user_id === req.session.account.id);
+        if (tracked ? tracked.authorId !== post.author_id : !automatic || !ownComment) continue;
+        const root = post.conversation_id || original?.conversation_id;
+        const threadId = tracked?.threadId || 'public-' + (isId(root) ? root : parent) + '-' + post.author_id;
+        const seed = tracked?.seed || (original ? {
+          id: parent, text: original.text || '', date: original.created_at || post.created_at || new Date().toISOString(),
+          outgoing: true, url: statusUrl(parent)
+        } : undefined);
         add(data, {
-          id: tracked.threadId || 'post-' + tracked.id, kind: 'public',
-          authorId: post.author_id, handle: users.get(post.author_id) || tracked.handle, seed: tracked.seed,
-          // The notification names the source post. The message ID is the next reply target.
+          id: threadId, kind: 'public', authorId: post.author_id,
+          handle: users.get(post.author_id) || tracked?.handle, seed,
           text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
         });
       }

@@ -89,7 +89,7 @@ export function createInbox(api) {
       rows = data.threads;
       enabled = data.dms;
       dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
-      summary.textContent = data.issues.join(' · ') || data.tracked + ' comment' + (data.tracked === 1 ? '' : 's') + ' tracked';
+      summary.textContent = data.issues.join(' · ') || 'Listening for replies to @' + currentAccount.username + (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
       const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));
       for (const thread of newItems) notified.add(thread.targetId);
       if (newItems.length) {
@@ -205,7 +205,7 @@ export function createInbox(api) {
       ['.hero', '#results', '#status'].forEach(selector => { get(selector).hidden = false; });
       render();
       if (account) {
-        refresh(false);
+        refresh();
         timer = setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
       }
     }
