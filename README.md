@@ -26,3 +26,14 @@ Requires Node.js 22+. Run `npm ci` to install dependencies.
 The live path requires X API access and available credits. The app binds to loopback by default. The prototype has no automated reply sender. A reply is published only from the composer on explicit submission.
 
 [X search reference](https://docs.x.com/x-api/posts/search-recent-posts) · [X reply restrictions](https://docs.x.com/x-api/posts/manage-tweets/integrate#post-creation-restrictions-self-serve)
+
+## Inbox and notifications
+
+1. Search for an event, open the result on X, and publish your first comment there. Copy the URL of **your comment**.
+2. Back in Polluxa, open **Inbox**, paste the comment URL, and click **Track comment**. Polluxa checks the comment belongs to the connected account, then watches for a direct reply from the author of the post you answered.
+3. Click **Enable DM inbox** to also check recent incoming one-to-one X messages. A DM can arrive from someone outside a tracked post. Existing recent DMs can appear on the first sync.
+4. Click a notification or inbox row to open the chat. **Follow** sends a follow request for that author. **Send on X** sends a public reply to the latest message or a DM to the same conversation. X can still reject a public reply or follow based on its rules.
+
+The inbox runs in the open Polluxa tab and checks roughly every 60 seconds when the tab is visible. It uses recent-search results and the latest DM events. No background notification runs when the site is closed. Tracking and conversation history are stored in memory for the current session; disconnecting or restarting clears them. Incoming DMs are not fetched until enabled. API reads may consume provider credits.
+
+Reconnect a direct X account to authorize the added DM and follow scopes. Enable Read, Write and Direct Messages in the X app settings when needed. Treg DM and follow actions depend on the scopes and endpoints available to the connected Treg account.

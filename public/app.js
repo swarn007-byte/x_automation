@@ -1,3 +1,5 @@
+import { createInbox } from './inbox.js';
+
 const accountArea = document.querySelector('#account');
 const searchForm = document.querySelector('#search');
 const searchButton = document.querySelector('#search-button');
@@ -27,6 +29,7 @@ async function api(path, data) {
   return body;
 }
 
+const inbox = createInbox(api);
 const connections = document.querySelector('#connections');
 const discovery = document.querySelector('#discovery');
 const headline = document.querySelector('#headline');
@@ -62,6 +65,7 @@ function renderProviders() {
 }
 
 function renderAccount() {
+  inbox.setAccount(account);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);
   discovery.hidden = !account;

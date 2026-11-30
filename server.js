@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import session from 'express-session';
+import { createInbox } from './inbox.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -65,7 +66,7 @@ async function xRequest(provider, path, token, options = {}) {
       402: useTreg
         ? 'Billing blocked this request. Check your Treg starter credit and X connection.'
         : 'X rejected the request for billing. Check credits in the X Developer Console.',
-      403: 'X denied this action. Check app permissions and, for replies, whether the target post is eligible.',
+      403: 'X denied this action. Check the provider permissions or whether the target post is eligible.',
       429: 'X rate limit reached. Wait before trying again.'
     };
     const error = new Error(messages[upstream.status] || 'X could not complete this request.');
@@ -99,7 +100,7 @@ app.get('/auth/x', async (req, res) => {
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: 'tweet.read tweet.write users.read',
+    scope: 'tweet.read tweet.write users.read follows.write dm.read dm.write',
     state,
     code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256'
@@ -141,16 +142,23 @@ app.get('/auth/x/callback', async (req, res) => {
   }
 });
 
-app.post('/api/disconnect', (req, res, next) => req.session.destroy(err => {
-  if (err) return next(err);
-  res.clearCookie('x_prototype_sid').sendStatus(204);
-}));
+const inbox = createInbox(xRequest);
 
-app.use(['/api/posts', '/api/replies'], (req, res, next) => {
+app.post('/api/disconnect', (req, res, next) => {
+  inbox.clear(req.sessionID);
+  req.session.destroy(err => {
+    if (err) return next(err);
+    res.clearCookie('x_prototype_sid').sendStatus(204);
+  });
+});
+
+app.use(['/api/posts', '/api/replies', '/api/inbox'], (req, res, next) => {
   if (!req.session.account || !Object.hasOwn(providers, req.session.provider) || !providers[req.session.provider] ||
       (req.session.provider === 'direct' && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
+
+app.use('/api/inbox', inbox.router);
 
 app.get('/api/posts', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';

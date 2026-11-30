@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="shell bar">
       <div class="wordmark"><span class="brand-mark" aria-hidden="true">✦</span> Polluxa<span class="product">X Workspace</span></div>
-      <div class="account" id="account"></div>
+      <div class="account-group"><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
     </div>
   </header>
   <main class="shell">
@@ -52,6 +52,38 @@
         </div>
       </form>
     </section>
+    <section id="inbox" class="inbox-panel" aria-labelledby="inbox-heading" hidden>
+      <div class="inbox-top">
+        <div><h2 id="inbox-heading" tabindex="-1">Inbox</h2><p>Public replies and direct messages on X.</p></div>
+        <button id="inbox-back" type="button">Back to search</button>
+      </div>
+      <div class="inbox-layout">
+        <aside class="inbox-sidebar">
+          <form id="track-comment">
+            <label for="comment-link">Track a comment you posted</label>
+            <input id="comment-link" name="comment" placeholder="Paste your X comment link" required maxlength="300">
+            <button type="submit">Track comment</button>
+          </form>
+          <button id="inbox-dms" type="button">Enable DM inbox</button>
+          <p id="inbox-summary" role="status"></p>
+          <ul id="inbox-list" aria-label="Conversations"></ul>
+        </aside>
+        <div id="inbox-chat" class="inbox-chat">
+          <div id="chat-empty"><h3>No conversation selected</h3><p>Choose a conversation here or click an incoming notification.</p></div>
+          <div id="chat-thread" hidden>
+            <div class="inbox-top"><div><h3 id="chat-title"></h3><p id="chat-kind"></p></div><button id="chat-follow" type="button">Follow</button></div>
+            <div id="chat-messages" class="chat-messages" aria-label="Messages"></div>
+            <form id="chat-form">
+              <label for="chat-text" id="chat-label">Write a reply</label>
+              <textarea id="chat-text" required placeholder="Write your message…"></textarea>
+              <button type="submit" class="primary">Send on X</button>
+            </form>
+            <p id="chat-status" role="status"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div id="inbox-toast" class="inbox-toast" hidden><button id="toast-open" type="button"></button><button id="toast-dismiss" type="button" aria-label="Dismiss notification">×</button></div>
     <p id="status" role="status" aria-live="polite">Loading workspace…</p>
     <section id="results" aria-label="Search results"></section>
   </main>

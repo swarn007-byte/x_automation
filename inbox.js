@@ -1,0 +1,214 @@
+import { Router } from 'express';
+
+const isId = value => typeof value === 'string' && /^\d{1,20}$/.test(value);
+const statusUrl = id => `https://x.com/i/status/${id}`;
+const parentId = post => post.referenced_tweets?.find(ref => ref.type === 'replied_to')?.id;
+const requestBody = body => ({
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+});
+
+function commentId(value) {
+  if (isId(value)) return value;
+  if (typeof value !== 'string') return;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || !['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'].includes(url.hostname)) return;
+    return url.pathname.match(/\/status\/(\d{1,20})\/?$/)?.[1];
+  } catch {
+    return;
+  }
+}
+
+export function createInbox(xRequest) {
+  const router = Router();
+  const sessions = new Map();
+  const expire = setInterval(() => {
+    for (const [id, data] of sessions) if (Date.now() - data.touched > 2 * 60 * 60 * 1000) sessions.delete(id);
+  }, 60_000);
+  expire.unref();
+
+  const request = (req, path, options) => xRequest(req.session.provider, path, req.session.token, options);
+  function state(req) {
+    if (!sessions.has(req.sessionID)) sessions.set(req.sessionID, {
+      tracked: new Map(), threads: new Map(), seen: new Set(), dms: false, lastSync: 0
+    });
+    const value = sessions.get(req.sessionID);
+    value.touched = Date.now();
+    return value;
+  }
+
+  function add(data, { id, kind, authorId, handle, seed, messageId, ...message }) {
+    if (!isId(messageId) || data.seen.has(messageId)) return;
+    data.seen.add(messageId);
+    if (data.seen.size > 2000) data.seen.delete(data.seen.values().next().value);
+    if (!data.threads.has(id)) {
+      if (data.threads.size >= 75) data.threads.delete(data.threads.keys().next().value);
+      data.threads.set(id, { id, kind, authorId, handle, messages: seed ? [seed] : [], unread: 0 });
+    }
+    const thread = data.threads.get(id);
+    if (handle) thread.handle = handle;
+    thread.messages.push({ ...message, id: messageId, url: kind === 'public' ? statusUrl(messageId) : undefined });
+    thread.messages = thread.messages.sort((a, b) => a.date.localeCompare(b.date)).slice(-40);
+    thread.unread++;
+    if (!thread.targetDate || message.date >= thread.targetDate) {
+      thread.targetId = messageId;
+      thread.targetDate = message.date;
+    }
+    if (!thread.updated || message.date > thread.updated) thread.updated = message.date;
+  }
+
+  async function publicReplies(req, data) {
+    if (!data.tracked.size) return;
+    const query = new URLSearchParams({
+      query: `to:${req.session.account.username} is:reply`, max_results: '100',
+      expansions: 'author_id', 'tweet.fields': 'created_at,referenced_tweets'
+    });
+    if (data.publicCursor) query.set('since_id', data.publicCursor);
+    if (data.publicPage) query.set('next_token', data.publicPage);
+    const result = await request(req, '/tweets/search/recent?' + query);
+    data.publicNewest ||= result.meta?.newest_id;
+    data.publicPage = result.meta?.next_token;
+    if (!data.publicPage) {
+      data.publicCursor = data.publicNewest || data.publicCursor;
+      data.publicNewest = undefined;
+    }
+    const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
+    for (const post of [...(result.data || [])].reverse()) {
+      const tracked = data.tracked.get(parentId(post));
+      if (!tracked || tracked.authorId !== post.author_id) continue;
+      add(data, {
+        id: tracked.threadId || 'post-' + tracked.id, kind: 'public',
+        authorId: post.author_id, handle: users.get(post.author_id) || tracked.handle, seed: tracked.seed,
+        // The notification names the source post. The message ID is the next reply target.
+        text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
+      });
+    }
+  }
+
+  async function directMessages(req, data) {
+    if (!data.dms) return;
+    const query = new URLSearchParams({
+      event_types: 'MessageCreate', max_results: '20', expansions: 'sender_id',
+      'dm_event.fields': 'id,text,sender_id,dm_conversation_id,created_at'
+    });
+    const result = await request(req, '/dm_events?' + query);
+    if (!data.dms) return;
+    const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
+    for (const event of [...(result.data || [])].reverse()) {
+      const ids = event.dm_conversation_id?.split('-') || [];
+      if (ids.length !== 2 || !ids.includes(req.session.account.id) || !ids.includes(event.sender_id) ||
+          event.sender_id === req.session.account.id || !isId(event.id)) continue;
+      data.dmSeen.add(event.id);
+      add(data, {
+        id: 'dm-' + event.dm_conversation_id, kind: 'dm', authorId: event.sender_id,
+        handle: users.get(event.sender_id), text: event.text || '[Attachment]', messageId: event.id,
+        date: event.created_at || new Date().toISOString()
+      });
+    }
+  }
+
+  router.get('/', async (req, res) => {
+    const data = state(req);
+    if (req.query.refresh === '1' && !data.sync && Date.now() - data.lastSync >= 55_000) {
+      data.lastSync = Date.now();
+      data.sync = Promise.allSettled([publicReplies(req, data), directMessages(req, data)]).then(results => {
+        data.issues = results.flatMap((result, i) => result.status === 'fulfilled' ? [] :
+          [`${i ? 'DM inbox' : 'Public replies'}: ${result.reason.status < 500 ? result.reason.message : 'Provider request failed.'}`]);
+      }).finally(() => { data.sync = null; });
+    }
+    if (data.sync) await data.sync;
+    res.json({ threads: [...data.threads.values()].sort((a, b) => b.updated.localeCompare(a.updated)),
+      tracked: data.tracked.size, dms: data.dms, issues: data.issues || [] });
+  });
+
+  router.post('/track', async (req, res) => {
+    const id = commentId(req.body?.comment);
+    if (!id) return res.status(400).json({ error: 'Paste a valid X comment link or post ID.' });
+    const data = state(req);
+    if (data.tracked.has(id)) return res.status(200).json({ tracked: data.tracked.size });
+    if (data.tracked.size >= 30) return res.status(400).json({ error: 'This local session can track up to 30 comments.' });
+    const fields = 'tweet.fields=author_id,referenced_tweets,created_at';
+    const { data: comment } = await request(req, `/tweets/${id}?${fields}`);
+    if (comment?.author_id !== req.session.account.id || !isId(parentId(comment))) {
+      return res.status(400).json({ error: 'Use a reply that you published from the connected account.' });
+    }
+    const { data: parent } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id`);
+    if (!parent?.author_id || parent.author_id === req.session.account.id) {
+      return res.status(400).json({ error: 'Choose a comment you left on another account’s post.' });
+    }
+    data.tracked.set(id, { id, authorId: parent.author_id, seed: {
+      id, text: comment.text || '', date: comment.created_at || new Date().toISOString(), outgoing: true
+    } });
+    data.lastSync = 0;
+    data.publicCursor = undefined;
+    data.publicPage = undefined;
+    data.publicNewest = undefined;
+    res.status(201).json({ tracked: data.tracked.size });
+  });
+
+  router.post('/dm-access', (req, res) => {
+    const data = state(req);
+    data.dms = req.body?.enabled === true;
+    if (data.dms) {
+      for (const messageId of data.dmSeen || []) data.seen.delete(messageId);
+      data.dmSeen = new Set();
+    }
+    data.lastSync = 0;
+    if (!data.dms) {
+      for (const [id, thread] of data.threads) if (thread.kind === 'dm') data.threads.delete(id);
+      data.issues = [];
+    }
+    res.json({ enabled: data.dms });
+  });
+
+  router.use('/threads/:id', (req, res, next) => {
+    req.inboxState = state(req);
+    req.thread = req.inboxState.threads.get(req.params.id);
+    if (!req.thread || (req.thread.kind === 'dm' && !req.inboxState.dms)) {
+      return res.status(404).json({ error: 'Conversation is unavailable in this session.' });
+    }
+    next();
+  });
+
+  router.post('/threads/:id/read', (req, res) => {
+    if (req.body?.targetId === req.thread.targetId) req.thread.unread = 0;
+    res.sendStatus(204);
+  });
+
+  router.post('/threads/:id/follow', async (req, res) => {
+    const thread = req.thread;
+    const result = await request(req, `/users/${req.session.account.id}/following`, requestBody({
+      target_user_id: thread.authorId
+    }));
+    thread.follow = result.data?.following ? 'Following' : result.data?.pending_follow ? 'Requested' : null;
+    res.json({ follow: thread.follow });
+  });
+
+  router.post('/threads/:id/reply', async (req, res) => {
+    const thread = req.thread;
+    const data = req.inboxState;
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    const length = thread.kind === 'public' ? 280 : 10000;
+    if (!text || [...text].length > length) return res.status(400).json({ error: `Enter 1 to ${length} characters.` });
+    if (req.body?.targetId !== thread.targetId) return res.status(409).json({ error: 'A new message arrived. Refresh the conversation and try again.' });
+    const targetId = thread.targetId;
+    const result = thread.kind === 'public'
+      ? await request(req, '/tweets', requestBody({ text, reply: { in_reply_to_tweet_id: targetId } }))
+      : await request(req, `/dm_conversations/${encodeURIComponent(thread.id.slice(3))}/messages`, requestBody({ text }));
+    const id = thread.kind === 'public' ? result.data?.id : result.data?.dm_event_id;
+    if (!isId(id)) throw new Error('Unexpected X response after sending.');
+    const date = new Date().toISOString();
+    thread.messages.push({ id, text, date, outgoing: true, url: thread.kind === 'public' ? statusUrl(id) : undefined });
+    thread.updated = date;
+    if (thread.kind === 'public') {
+      // Keep tracking a conversation after responding to it.
+      const old = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
+      if (old) data.tracked.delete(old.id);
+      else data.tracked.delete(thread.id.slice(5));
+      data.tracked.set(id, { id, authorId: thread.authorId, handle: thread.handle, threadId: thread.id });
+    }
+    res.status(201).json({ thread });
+  });
+
+  return { router, clear: id => sessions.delete(id) };
+}
