@@ -7,8 +7,8 @@ import { createPublishing } from './publishing.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
-const tregToken = process.env.TREG_TOKEN;
-const tregOrg = process.env.TREG_ORG;
+const tregToken = process.env.TREG_TOKEN?.trim();
+const tregOrg = process.env.TREG_ORG?.trim();
 const clientId = process.env.X_CLIENT_ID;
 const clientSecret = process.env.X_CLIENT_SECRET;
 const redirectUri = process.env.X_REDIRECT_URI || `http://${host}:${port}/auth/x/callback`;
@@ -85,6 +85,7 @@ async function xRequest(provider, path, token, options = {}) {
     };
     const error = new Error(messages[upstream.status] || 'X could not complete this request.');
     error.status = [400, 401, 402, 403, 404, 429].includes(upstream.status) ? upstream.status : 502;
+    error.upstreamStatus = upstream.status;
     const reset = upstream.headers.get('x-rate-limit-reset');
     if (reset && /^\d+$/.test(reset)) error.retryAfter = Math.max(1, Number(reset) - Math.floor(Date.now() / 1000));
     throw error;
@@ -95,8 +96,36 @@ async function xRequest(provider, path, token, options = {}) {
 app.get('/api/session', (req, res) => res.json({ providers, provider: req.session.provider || null, account: req.session.account || null }));
 app.post('/api/treg/connect', async (req, res) => {
   if (!providers.treg) return res.status(503).json({ error: 'Configure TREG_TOKEN for local access first.' });
-  const { data } = await xRequest('treg', '/users/me');
-  if (!data?.id || !data?.username) throw new Error('Invalid X profile.');
+  let data;
+  try {
+    data = (await xRequest('treg', '/users/me'))?.data;
+  } catch (error) {
+    const status = error.upstreamStatus;
+    const workspace = tregOrg
+      ? 'Check that TREG_ORG is the team slug for the workspace where you authorized X.'
+      : 'If you use a personal token for a team, set TREG_ORG to that team’s slug in .env.';
+    const guidance = {
+      400: 'Treg rejected the X account lookup (HTTP 400). ' + workspace + ' Then check Authorize X in Treg.',
+      401: 'Treg or X rejected authorization (HTTP 401). Check TREG_TOKEN in .env and reconnect X in Treg.',
+      402: 'Treg could not complete the lookup (HTTP 402). Check your workspace’s credit balance and X connection.',
+      403: 'Treg or X denied access (HTTP 403). Check that the token can use this workspace and that X is authorized. ' + workspace,
+      404: 'The X account lookup returned HTTP 404. Check that X is authorized in the workspace used by your token. ' + workspace,
+      429: 'The Treg or X rate limit was reached (HTTP 429). Wait before trying again.'
+    };
+    const message = guidance[status] || (status
+      ? `The Treg X account lookup failed (HTTP ${status}). Try again shortly.`
+      : error.name === 'TimeoutError'
+        ? 'The Treg X account lookup timed out. Try again shortly.'
+        : 'Could not complete the connection to Treg. Check that treg.to is reachable from this machine and try again.');
+    if (error.retryAfter) res.set('Retry-After', String(error.retryAfter));
+    return res.status(guidance[status] ? status : 502).json({ error: message });
+  }
+  if (typeof data?.id !== 'string' || !/^\d{1,20}$/.test(data.id) ||
+      typeof data.username !== 'string' || !/^[A-Za-z0-9_]{1,15}$/.test(data.username)) {
+    return res.status(502).json({
+      error: 'Treg did not return a valid X profile. Open Authorize X in Treg and verify the account is connected in the selected workspace.'
+    });
+  }
   await regenerate(req);
   req.session.provider = 'treg';
   req.session.account = { id: data.id, username: data.username };

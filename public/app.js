@@ -60,7 +60,7 @@ function renderProviders() {
   for (const name of ['direct', 'treg', 'twitterapi']) {
     const ready = Boolean(providers[name]);
     const badge = document.querySelector('#' + name + '-status');
-    badge.textContent = ready ? 'Configured' : 'Setup needed';
+    badge.textContent = ready ? (name === 'treg' ? 'Token set' : 'Configured') : 'Setup needed';
     badge.classList.toggle('ready', ready);
     document.querySelector('#' + name + '-setup').hidden = ready;
     document.querySelector('#' + name + '-connect').hidden = !ready;
