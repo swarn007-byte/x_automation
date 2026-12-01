@@ -34,27 +34,28 @@ const connections = document.querySelector('#connections');
 const discovery = document.querySelector('#discovery');
 const headline = document.querySelector('#headline');
 const intro = document.querySelector('#intro');
-const tregConnect = document.querySelector('#treg-connect');
-
-tregConnect.addEventListener('click', async () => {
-  tregConnect.disabled = true;
-  status.textContent = 'Checking your Treg connection…';
-  try {
-    ({ account } = await api('/api/treg/connect', {}));
-    provider = 'treg';
-    accountVersion++;
-    status.textContent = '';
-    renderAccount();
-    document.querySelector('#query').focus();
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    tregConnect.disabled = false;
-  }
-});
+for (const [name, label] of [['treg', 'Treg'], ['twitterapi', 'TwitterAPI.io']]) {
+  const button = document.querySelector('#' + name + '-connect');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = 'Opening ' + label + '…';
+    try {
+      ({ account } = await api('/api/' + name + '/connect', {}));
+      provider = name;
+      accountVersion++;
+      status.textContent = '';
+      renderAccount();
+      document.querySelector('#query').focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 
 function renderProviders() {
-  for (const name of ['direct', 'treg']) {
+  for (const name of ['direct', 'treg', 'twitterapi']) {
     const ready = Boolean(providers[name]);
     const badge = document.querySelector('#' + name + '-status');
     badge.textContent = ready ? 'Configured' : 'Setup needed';
@@ -65,7 +66,7 @@ function renderProviders() {
 }
 
 function renderAccount() {
-  inbox.setAccount(account);
+  inbox.setAccount(provider === 'twitterapi' ? null : account);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);
   discovery.hidden = !account;
@@ -90,8 +91,8 @@ function renderAccount() {
         disconnect.disabled = false;
       }
     });
-    const label = provider === 'treg' ? 'Treg' : 'Official X API';
-    accountArea.append(element('span', label, 'handle'), element('span', '@' + account.username, 'identity'), disconnect);
+    const label = { treg: 'Treg', direct: 'Official X API', twitterapi: 'TwitterAPI.io' }[provider];
+    accountArea.append(element('span', label, 'handle'), element('span', (provider === 'twitterapi' ? 'Configured: @' : '@') + account.username, 'identity'), disconnect);
     return;
   }
 

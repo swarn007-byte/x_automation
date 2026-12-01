@@ -37,3 +37,11 @@ The live path requires X API access and available credits. The app binds to loop
 The inbox runs in the open Polluxa tab and checks roughly every 60 seconds when the tab is visible. It uses recent-search results and the latest DM events. No background notification runs when the site is closed. Tracking and conversation history are stored in memory for the current session; disconnecting or restarting clears them. Incoming DMs are not fetched until enabled. API reads may consume provider credits.
 
 Reconnect a direct X account to authorize the added DM and follow scopes. Enable Read, Write and Direct Messages in the X app settings when needed. Treg DM and follow actions depend on the scopes and endpoints available to the connected Treg account.
+
+## Use TwitterAPI.io for public posts and replies
+
+Set `TWITTERAPI_KEY`, `TWITTERAPI_HANDLE`, `TWITTERAPI_LOGIN_COOKIES`, and `TWITTERAPI_PROXY` in the ignored local `.env`, then restart and choose **Use TwitterAPI.io**. Use the vendor's documented posting session for an X account you control. The displayed handle comes from local configuration, so confirm the session belongs to that handle before sending. Polluxa sends the posting session and proxy only to TwitterAPI.io when you click **Publish on X**. Keep these credentials private and run this integration on loopback.
+
+Search returns up to 10 items from the provider's first page. This provider covers public search and user-triggered replies. Use Official X API or Treg for Inbox, DMs, and Follow. Live posting depends on the provider, session, credits, and X accepting the reply. Follow the applicable [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
+
+[TwitterAPI.io search docs](https://docs.twitterapi.io/api-reference/endpoint/tweet_advanced_search) · [TwitterAPI.io public reply docs](https://docs.twitterapi.io/api-reference/endpoint/create_tweet_v2)

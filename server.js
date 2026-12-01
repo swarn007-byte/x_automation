@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import session from 'express-session';
 import { createInbox } from './inbox.js';
+import { twitterApi } from './twitterapi.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -11,17 +12,27 @@ const clientId = process.env.X_CLIENT_ID;
 const clientSecret = process.env.X_CLIENT_SECRET;
 const redirectUri = process.env.X_REDIRECT_URI || `http://${host}:${port}/auth/x/callback`;
 const origin = new URL(redirectUri).origin;
+const requestedHandle = (process.env.TWITTERAPI_HANDLE || '').trim().replace(/^@/, '');
+const local = ['127.0.0.1', '::1'].includes(host) &&
+  ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
+const twitterConfig = {
+  key: process.env.TWITTERAPI_KEY,
+  cookies: process.env.TWITTERAPI_LOGIN_COOKIES,
+  proxy: process.env.TWITTERAPI_PROXY
+};
+const twitter = twitterApi(twitterConfig);
 const providers = {
   direct: Boolean(clientId),
-  treg: Boolean(tregToken && ['127.0.0.1', '::1'].includes(host) &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
+  treg: Boolean(tregToken && local),
+  twitterapi: Boolean(local && /^[A-Za-z0-9_]{1,15}$/.test(requestedHandle) &&
+    twitterConfig.key && twitterConfig.cookies && twitterConfig.proxy)
 };
 if (!process.env.SESSION_SECRET) throw new Error('Set SESSION_SECRET in the local .env file.');
 
 const app = express();
 app.disable('x-powered-by');
 app.use((req, res, next) => {
-  if (providers.treg && req.get('Host') !== new URL(origin).host) return res.sendStatus(403);
+  if ((providers.treg || providers.twitterapi) && req.get('Host') !== new URL(origin).host) return res.sendStatus(403);
   next();
 });
 app.use(express.json({ limit: '8kb' }));
@@ -86,6 +97,15 @@ app.post('/api/treg/connect', async (req, res) => {
   await regenerate(req);
   req.session.provider = 'treg';
   req.session.account = { id: data.id, username: data.username };
+  await save(req);
+  res.json({ account: req.session.account });
+});
+
+app.post('/api/twitterapi/connect', async (req, res) => {
+  if (!providers.twitterapi) return res.status(503).json({ error: 'Complete the local TwitterAPI.io setup first.' });
+  await regenerate(req);
+  req.session.provider = 'twitterapi';
+  req.session.account = { username: requestedHandle };
   await save(req);
   res.json({ account: req.session.account });
 });
@@ -158,11 +178,15 @@ app.use(['/api/posts', '/api/replies', '/api/inbox'], (req, res, next) => {
   next();
 });
 
-app.use('/api/inbox', inbox.router);
+app.use('/api/inbox', (req, res, next) => {
+  if (req.session.provider === 'twitterapi') return res.status(403).json({ error: 'Inbox is available with Official X API and Treg.' });
+  next();
+}, inbox.router);
 
 app.get('/api/posts', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (!query || query.length > 512) return res.status(400).json({ error: 'Enter a search query of 1 to 512 characters.' });
+  if (req.session.provider === 'twitterapi') return res.json({ posts: await twitter.search(query) });
   const params = new URLSearchParams({
     query, max_results: '10', expansions: 'author_id', 'tweet.fields': 'created_at', 'user.fields': 'name,username'
   });
@@ -180,6 +204,10 @@ app.post('/api/replies', async (req, res) => {
   if (typeof targetId !== 'string' || !/^\d{1,20}$/.test(targetId) ||
       typeof text !== 'string' || !text.trim() || [...text.trim()].length > 280) {
     return res.status(400).json({ error: 'Provide a valid target and a reply of 1 to 280 characters.' });
+  }
+  if (req.session.provider === 'twitterapi') {
+    const id = await twitter.reply(targetId, text.trim());
+    return res.status(201).json({ url: `https://x.com/i/status/${id}` });
   }
   const result = await xRequest(req.session.provider, '/tweets', req.session.token, {
     method: 'POST',
