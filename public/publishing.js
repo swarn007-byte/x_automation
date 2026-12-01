@@ -1,4 +1,4 @@
-export function createPublisher(api, onPublished) {
+export function createPublisher(api, onPublished, openInbox) {
   const get = id => document.getElementById(id);
   const open = get('create-post');
   const dialog = get('post-dialog');
@@ -124,7 +124,14 @@ export function createPublisher(api, onPublished) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = 'View post on X';
-      feedback.replaceChildren(document.createTextNode('Published. '), link);
+      const inboxButton = document.createElement('button');
+      inboxButton.type = 'button';
+      inboxButton.textContent = 'Open Inbox';
+      inboxButton.addEventListener('click', () => {
+        dialog.close();
+        openInbox();
+      });
+      feedback.replaceChildren(document.createTextNode('Published. '), link, ' ', inboxButton);
       published = true;
       onPublished();
     } catch (error) {

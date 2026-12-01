@@ -24,8 +24,12 @@ export function createInbox(api) {
   let currentAccount, active, timer, pending, toastId, publicOnly, replyTo;
   let rows = [], notified = new Set(), enabled = false, generation = 0;
 
-  const name = thread => thread.handle ? '@' + thread.handle : 'X user ' + thread.authorId;
-  const type = thread => thread.kind === 'dm' ? 'Direct message' : thread.publishedPost ? 'Reply to your post' : 'Public reply';
+  const name = entry => entry.handle ? '@' + entry.handle : 'X user ' + entry.authorId;
+  const title = thread => {
+    const post = thread.publishedPost || (thread.waiting && thread.messages[0]);
+    return post ? post.text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'Your X post' : name(thread);
+  };
+  const type = thread => thread.kind === 'dm' ? 'Direct message' : thread.publishedPost ? 'Replies to your post' : 'Public reply';
   const route = (id, action) => '/api/inbox/threads/' + encodeURIComponent(id) + '/' + action;
   const current = () => rows.find(thread => thread.id === active);
 
@@ -46,7 +50,7 @@ export function createInbox(api) {
       const button = make('button', '', 'conversation');
       button.type = 'button';
       button.setAttribute('aria-current', String(thread.id === active));
-      button.append(make('strong', name(thread)), make('span', (thread.targetId ? type(thread) : 'Waiting for reply') + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
+      button.append(make('strong', title(thread)), make('span', (thread.targetId ? type(thread) : 'Waiting for reply') + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
       button.addEventListener('click', () => openThread(thread.id));
       item.append(button);
       return item;
@@ -55,24 +59,34 @@ export function createInbox(api) {
     chat.hidden = !thread;
     get('#chat-empty').hidden = Boolean(thread);
     if (!thread) return;
-    get('#chat-title').textContent = name(thread);
+    get('#chat-title').textContent = title(thread);
     get('#chat-kind').textContent = thread.targetId ? type(thread) : 'Waiting for reply';
-    form.hidden = !thread.targetId;
-    follow.hidden = publicOnly;
+    const targetId = replyTo || (!thread.publishedPost && thread.targetId);
+    const target = thread.messages.find(message => message.id === targetId);
+    form.hidden = !target;
+    follow.hidden = publicOnly || thread.waiting || Boolean(thread.publishedPost);
     follow.textContent = thread.follow || 'Follow';
     follow.disabled = Boolean(thread.follow) || follow.dataset.busy === 'true';
     field.maxLength = thread.kind === 'dm' ? 10000 : 280;
     get('#chat-label').textContent = (thread.kind === 'dm' ? 'Message' : 'Reply') + ' as @' + currentAccount.username;
-    const target = thread.messages.find(message => message.id === (replyTo || thread.targetId));
     get('#chat-target').textContent = thread.kind === 'public' && target
-      ? 'Replying to: ' + target.text : '';
+      ? 'Replying to ' + name(target) + ': ' + target.text : '';
     const messages = get('#chat-messages');
     const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
-    messages.replaceChildren(...thread.messages.map(message => {
+    const history = thread.publishedPost
+      ? [thread.publishedPost, ...thread.messages.filter(message => message.id !== thread.publishedPost.id)]
+      : thread.messages;
+    const byId = new Map(history.map(message => [message.id, message]));
+    messages.replaceChildren(...history.map(message => {
       const bubble = make('article', '', 'bubble' + (message.outgoing ? ' outgoing' : ''));
-      bubble.append(make('strong', message.outgoing ? 'You' : name(thread)), make('p', message.text));
+      bubble.append(make('strong', message.outgoing ? 'You' : name(message.authorId ? message : thread)));
+      const parent = byId.get(message.parentId);
+      if (parent && parent.id !== thread.publishedPost?.id) {
+        bubble.append(make('small', 'In reply to ' + (parent.outgoing ? 'you' : name(parent))));
+      }
+      if (message.text) bubble.append(make('p', message.text));
       if (message.url) {
-        const link = make('a', 'View on X');
+        const link = make('a', thread.waiting ? 'View post on X' : 'View on X');
         link.href = message.url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
@@ -81,7 +95,7 @@ export function createInbox(api) {
       if (thread.kind === 'public' && !message.outgoing) {
         const choose = make('button', 'Reply', 'message-reply');
         choose.type = 'button';
-        choose.setAttribute('aria-pressed', String(message.id === (replyTo || thread.targetId)));
+        choose.setAttribute('aria-pressed', String(message.id === targetId));
         choose.addEventListener('click', () => {
           replyTo = message.id;
           render();
@@ -101,7 +115,15 @@ export function createInbox(api) {
     try {
       const data = await api('/api/inbox' + (live ? '?refresh=1' : ''));
       if (version !== generation) return;
-      rows = data.threads;
+      const waiting = data.waiting.map(post => ({
+        id: 'waiting-' + post.id, kind: 'public', waiting: true,
+        messages: [post], unread: 0, updated: post.date
+      }));
+      const selectedPost = current()?.waiting ? current().messages[0].id : null;
+      rows = [...data.threads, ...waiting].sort((a, b) => b.updated.localeCompare(a.updated));
+      if (selectedPost && !current()) {
+        active = rows.find(thread => thread.publishedPost?.id === selectedPost)?.id;
+      }
       enabled = data.dms;
       dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
       summary.textContent = data.issues.join(' · ') || 'Listening for replies to @' + currentAccount.username + (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
@@ -110,7 +132,8 @@ export function createInbox(api) {
       if (newItems.length) {
         const latest = newItems[0];
         toastId = latest.id;
-        toastOpen.textContent = name(latest) + (latest.kind === 'dm' ? ' sent you a DM'
+        const sender = latest.messages.find(message => message.id === latest.targetId) || latest;
+        toastOpen.textContent = name(sender) + (latest.kind === 'dm' ? ' sent you a DM'
           : latest.publishedPost ? ' replied to your post' : ' replied to your comment');
         if (newItems.length > 1) toastOpen.textContent += ' · +' + (newItems.length - 1);
         toast.hidden = false;
@@ -180,7 +203,9 @@ export function createInbox(api) {
     const button = form.querySelector('button');
     button.disabled = true;
     try {
-      await api(route(thread.id, 'reply'), { text: field.value, targetId: replyTo || thread.targetId });
+      const targetId = replyTo || (!thread.publishedPost && thread.targetId);
+      if (!targetId) return;
+      await api(route(thread.id, 'reply'), { text: field.value, targetId });
       if (active === thread.id && version === generation) {
         field.value = '';
         replyTo = null;
@@ -211,6 +236,10 @@ export function createInbox(api) {
 
   return {
     refresh,
+    open() {
+      show(true);
+      return refresh();
+    },
     setAccount(account, onlyPublic) {
       if (account === currentAccount && onlyPublic === publicOnly) return;
       currentAccount = account;

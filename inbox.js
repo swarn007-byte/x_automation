@@ -37,7 +37,8 @@ export function createInbox(request) {
   }
 
   function add(data, { id, kind, authorId, handle, seed, messageId, publishedPost, ...message }) {
-    if (!isId(messageId) || data.seen.has(messageId)) return;
+    if (!isId(messageId) || data.seen.has(messageId) ||
+        data.threads.get(id)?.messages.some(entry => entry.id === messageId)) return;
     data.seen.add(messageId);
     if (data.seen.size > 2000) data.seen.delete(data.seen.values().next().value);
     if (!data.threads.has(id)) {
@@ -45,12 +46,13 @@ export function createInbox(request) {
       data.threads.set(id, { id, kind, authorId, handle, messages: seed ? [seed] : [], unread: 0 });
     }
     const thread = data.threads.get(id);
-    if (handle) thread.handle = handle;
+    if (handle && !publishedPost) thread.handle = handle;
     if (publishedPost) thread.publishedPost = publishedPost;
-    thread.messages.push({ ...message, id: messageId, url: kind === 'public' ? statusUrl(messageId) : undefined });
-    thread.messages = thread.messages.sort((a, b) => a.date.localeCompare(b.date)).slice(-40);
-    thread.unread++;
-    if (!thread.targetDate || message.date >= thread.targetDate) {
+    thread.messages.push({ ...message, id: messageId, authorId, handle, url: kind === 'public' ? statusUrl(messageId) : undefined });
+    thread.messages.sort((a, b) => a.date.localeCompare(b.date));
+    if (!thread.publishedPost) thread.messages = thread.messages.slice(-40);
+    if (!message.outgoing) thread.unread++;
+    if (!message.outgoing && (!thread.targetDate || message.date >= thread.targetDate)) {
       thread.targetId = messageId;
       thread.targetDate = message.date;
     }
@@ -60,6 +62,12 @@ export function createInbox(request) {
   async function publicReplies(req, data) {
     const trackedSnapshot = new Map(data.tracked);
     const published = new Map(data.published);
+    const conversationPosts = new Map();
+    for (const thread of data.threads.values()) {
+      if (!thread.publishedPost) continue;
+      published.set(thread.publishedPost.id, thread.publishedPost);
+      for (const message of thread.messages) conversationPosts.set(message.id, thread.publishedPost);
+    }
     const ids = [...new Set([...trackedSnapshot.values()].map(entry => entry.conversationId).concat([...published.keys()]))];
     const automaticScope = 'to:' + req.session.account.username;
     const scopes = [automaticScope];
@@ -87,35 +95,48 @@ export function createInbox(request) {
       cursors.set(scope, cursor);
       return { result, automatic: scope === automaticScope };
     }));
+    const parents = new Map();
+    const users = new Map();
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      for (const post of result.value.result.includes?.tweets || []) parents.set(post.id, post);
+      for (const user of result.value.result.includes?.users || []) users.set(user.id, user.username);
+    }
+    for (const post of parents.values()) {
+      if (post.author_id !== req.session.account.id || !isId(post.id) ||
+          (post.conversation_id && post.conversation_id !== post.id) || parentId(post)) continue;
+      if (!published.has(post.id)) published.set(post.id, {
+        id: post.id, text: post.text || '', outgoing: true, url: statusUrl(post.id),
+        date: post.created_at || new Date().toISOString()
+      });
+    }
     for (const { status, value } of results) {
       if (status !== 'fulfilled') continue;
       const { result, automatic } = value;
-      const parents = new Map((result.includes?.tweets || []).map(post => [post.id, post]));
-      const users = new Map((result.includes?.users || []).map(user => [user.id, user.username]));
       for (const post of [...(result.data || [])].reverse()) {
         const parent = parentId(post);
-        if (!isId(parent) || !isId(post.author_id) || post.author_id === req.session.account.id) continue;
+        if (!isId(parent) || !isId(post.author_id)) continue;
         const tracked = trackedSnapshot.get(parent);
         const original = parents.get(parent);
         const root = post.conversation_id || original?.conversation_id;
-        const publishedPost = published.get(root) || published.get(parent) ||
-          (root === parent && original?.author_id === req.session.account.id ? {
-            id: parent, text: original.text || '', outgoing: true, url: statusUrl(parent),
-            date: original.created_at || post.created_at || new Date().toISOString()
-          } : undefined);
-        const ownComment = published.has(parent) || original?.author_id === req.session.account.id ||
+        const publishedPost = published.get(root) || published.get(parent) || conversationPosts.get(parent);
+        const outgoing = post.author_id === req.session.account.id;
+        const ownComment = original?.author_id === req.session.account.id ||
           (!original?.author_id && post.in_reply_to_user_id === req.session.account.id);
-        if (tracked ? tracked.authorId !== post.author_id : !(automatic || publishedPost) || !ownComment) continue;
-        const threadId = tracked?.threadId || 'public-' + (isId(root) ? root : parent) + '-' + post.author_id;
-        const seed = tracked?.seed || publishedPost || (original ? {
+        if (!publishedPost && (outgoing || (tracked ? tracked.authorId !== post.author_id : !automatic || !ownComment))) continue;
+        const threadId = publishedPost ? 'public-' + publishedPost.id :
+          tracked?.threadId || 'public-' + (isId(root) ? root : parent) + '-' + post.author_id;
+        const seed = publishedPost || tracked?.seed || (original ? {
           id: parent, text: original.text || '', date: original.created_at || post.created_at || new Date().toISOString(),
           outgoing: true, url: statusUrl(parent)
         } : undefined);
         add(data, {
           id: threadId, kind: 'public', authorId: post.author_id,
           handle: users.get(post.author_id) || tracked?.handle, seed, publishedPost,
-          text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
+          outgoing, parentId: parent, text: post.text || '',
+          date: post.created_at || new Date().toISOString(), messageId: post.id
         });
+        if (publishedPost) conversationPosts.set(post.id, publishedPost);
       }
     }
     const failure = results.find(result => result.status === 'rejected');
@@ -154,7 +175,10 @@ export function createInbox(request) {
       }).finally(() => { data.sync = null; });
     }
     if (data.sync) await data.sync;
-    res.json({ threads: [...data.threads.values()].sort((a, b) => b.updated.localeCompare(a.updated)),
+    const threads = [...data.threads.values()];
+    const postsWithReplies = new Set(threads.map(thread => thread.publishedPost?.id));
+    const waiting = [...data.published.values()].filter(post => !postsWithReplies.has(post.id));
+    res.json({ threads: threads.sort((a, b) => b.updated.localeCompare(a.updated)), waiting,
       tracked: data.tracked.size, dms: data.dms, issues: data.issues || [] });
   });
 
@@ -225,6 +249,7 @@ export function createInbox(request) {
 
   router.post('/threads/:id/follow', async (req, res) => {
     const thread = req.thread;
+    if (thread.publishedPost) return res.status(400).json({ error: 'Open the commenter’s profile on X to follow them.' });
     const result = await request(req, `/users/${req.session.account.id}/following`, requestBody({
       target_user_id: thread.authorId
     }));
@@ -249,7 +274,9 @@ export function createInbox(request) {
     const id = thread.kind === 'public' ? result.data?.id : result.data?.dm_event_id;
     if (!isId(id)) throw new Error('Unexpected X response after sending.');
     const date = new Date().toISOString();
-    thread.messages.push({ id, text, date, outgoing: true, url: thread.kind === 'public' ? statusUrl(id) : undefined });
+    if (!thread.messages.some(message => message.id === id)) {
+      thread.messages.push({ id, text, date, outgoing: true, parentId: targetId, url: thread.kind === 'public' ? statusUrl(id) : undefined });
+    }
     thread.updated = date;
     if (thread.kind === 'public') {
       // Keep tracking a conversation after responding to it.

@@ -31,7 +31,7 @@ async function api(path, data) {
 }
 
 const inbox = createInbox(api);
-const publisher = createPublisher(api, () => inbox.refresh());
+const publisher = createPublisher(api, () => inbox.refresh(), () => inbox.open());
 const connections = document.querySelector('#connections');
 const discovery = document.querySelector('#discovery');
 const headline = document.querySelector('#headline');
