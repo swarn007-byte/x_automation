@@ -21,11 +21,11 @@ export function createInbox(api) {
   const field = get('#chat-text');
   const follow = get('#chat-follow');
   const feedback = get('#chat-status');
-  let currentAccount, active, timer, pending, toastId;
+  let currentAccount, active, timer, pending, toastId, publicOnly, replyTo;
   let rows = [], notified = new Set(), enabled = false, generation = 0;
 
   const name = thread => thread.handle ? '@' + thread.handle : 'X user ' + thread.authorId;
-  const type = thread => thread.kind === 'dm' ? 'Direct message' : 'Public reply';
+  const type = thread => thread.kind === 'dm' ? 'Direct message' : thread.publishedPost ? 'Reply to your post' : 'Public reply';
   const route = (id, action) => '/api/inbox/threads/' + encodeURIComponent(id) + '/' + action;
   const current = () => rows.find(thread => thread.id === active);
 
@@ -58,10 +58,14 @@ export function createInbox(api) {
     get('#chat-title').textContent = name(thread);
     get('#chat-kind').textContent = thread.targetId ? type(thread) : 'Waiting for reply';
     form.hidden = !thread.targetId;
+    follow.hidden = publicOnly;
     follow.textContent = thread.follow || 'Follow';
     follow.disabled = Boolean(thread.follow) || follow.dataset.busy === 'true';
     field.maxLength = thread.kind === 'dm' ? 10000 : 280;
     get('#chat-label').textContent = (thread.kind === 'dm' ? 'Message' : 'Reply') + ' as @' + currentAccount.username;
+    const target = thread.messages.find(message => message.id === (replyTo || thread.targetId));
+    get('#chat-target').textContent = thread.kind === 'public' && target
+      ? 'Replying to: ' + target.text : '';
     const messages = get('#chat-messages');
     const atBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 64;
     messages.replaceChildren(...thread.messages.map(message => {
@@ -73,6 +77,17 @@ export function createInbox(api) {
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         bubble.append(link);
+      }
+      if (thread.kind === 'public' && !message.outgoing) {
+        const choose = make('button', 'Reply', 'message-reply');
+        choose.type = 'button';
+        choose.setAttribute('aria-pressed', String(message.id === (replyTo || thread.targetId)));
+        choose.addEventListener('click', () => {
+          replyTo = message.id;
+          render();
+          field.focus();
+        });
+        bubble.append(choose);
       }
       return bubble;
     }));
@@ -95,7 +110,8 @@ export function createInbox(api) {
       if (newItems.length) {
         const latest = newItems[0];
         toastId = latest.id;
-        toastOpen.textContent = latest.kind === 'dm' ? name(latest) + ' sent you a DM' : name(latest) + ' replied to your comment';
+        toastOpen.textContent = name(latest) + (latest.kind === 'dm' ? ' sent you a DM'
+          : latest.publishedPost ? ' replied to your post' : ' replied to your comment');
         if (newItems.length > 1) toastOpen.textContent += ' · +' + (newItems.length - 1);
         toast.hidden = false;
       }
@@ -112,6 +128,7 @@ export function createInbox(api) {
     if (!next) return;
     if (active !== id) {
       field.value = '';
+      replyTo = null;
       feedback.textContent = '';
     }
     active = id;
@@ -151,6 +168,10 @@ export function createInbox(api) {
     } catch (error) { summary.textContent = error.message; }
     finally { dm.disabled = false; }
   };
+  field.addEventListener('input', () => {
+    const thread = current();
+    if (thread?.kind === 'public' && !replyTo && field.value.trim()) replyTo = thread.targetId;
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const thread = current();
@@ -159,9 +180,10 @@ export function createInbox(api) {
     const button = form.querySelector('button');
     button.disabled = true;
     try {
-      await api(route(thread.id, 'reply'), { text: field.value, targetId: thread.targetId });
+      await api(route(thread.id, 'reply'), { text: field.value, targetId: replyTo || thread.targetId });
       if (active === thread.id && version === generation) {
         field.value = '';
+        replyTo = null;
         feedback.textContent = 'Sent on X.';
       }
       if (version === generation) await refresh(false);
@@ -188,14 +210,19 @@ export function createInbox(api) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
   return {
-    setAccount(account) {
-      if (account === currentAccount) return;
+    refresh,
+    setAccount(account, onlyPublic) {
+      if (account === currentAccount && onlyPublic === publicOnly) return;
       currentAccount = account;
+      publicOnly = onlyPublic;
+      dm.hidden = publicOnly;
+      get('#inbox-description').textContent = publicOnly ? 'Public replies on X.' : 'Public replies and direct messages on X.';
       generation++;
       clearInterval(timer);
       rows = [];
       notified = new Set();
       active = null;
+      replyTo = null;
       enabled = false;
       field.value = '';
       toast.hidden = true;

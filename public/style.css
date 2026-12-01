@@ -100,3 +100,35 @@ textarea { resize: vertical; min-height: 90px; }
 }
 
 @media (max-width: 820px) and (min-width: 561px) { .providers { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+
+#post-dialog {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 0;
+  width: min(100% - 24px, 620px);
+  max-height: calc(100dvh - 24px);
+  color: inherit;
+  background: #fff;
+  box-shadow: 0 24px 70px #20153f66;
+}
+#post-dialog::backdrop { background: #171228a8; }
+.compose-header, .compose-footer, .compose-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.compose-header { padding: 19px 22px; border-bottom: 1px solid var(--border); background: #f9f7ff; }
+.compose-header h2, .compose-header p, .compose-footer p { margin: 0; }
+.compose-header p, .compose-hint, #post-count, #post-feedback { color: var(--muted); font-size: .84rem; line-height: 1.5; }
+.compose-body { padding: 16px 22px 10px; }
+.compose-body textarea { margin-bottom: 15px; }
+.compose-label label { margin-bottom: 5px; }
+.compose-footer { min-height: 70px; padding: 14px 22px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.compose-footer button { margin-left: auto; }
+.compose-hint { margin: 5px 0 10px; }
+.tag-preview { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+.tag-preview span { max-width: 100%; overflow-wrap: anywhere; padding: 3px 7px; border-radius: 6px; font-size: .8rem; background: #eee9ff; color: #392981; }
+#post-attachments { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; padding: 0; margin: 0; }
+#post-attachments li { position: relative; }
+#post-attachments img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+#post-attachments button { position: absolute; top: 4px; right: 4px; padding: 3px 9px; }
+#chat-target { margin: 0 0 8px; color: var(--muted); font-size: .8rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-target:empty { display: none; }
+.message-reply { padding: 3px 7px; border-radius: 6px; font-size: .75rem; margin-left: 7px; }
+.message-reply[aria-pressed="true"] { background: #e6dafe; color: #3a2785; }

@@ -42,6 +42,13 @@ Reconnect a direct X account to authorize the added DM and follow scopes. Enable
 
 Set `TWITTERAPI_KEY`, `TWITTERAPI_HANDLE`, `TWITTERAPI_LOGIN_COOKIES`, and `TWITTERAPI_PROXY` in the ignored local `.env`, then restart and choose **Use TwitterAPI.io**. Use the vendor's documented posting session for an X account you control. The displayed handle comes from local configuration, so confirm the session belongs to that handle before sending. Polluxa sends the posting session and proxy only to TwitterAPI.io when you click **Publish on X**. Keep these credentials private and run this integration on loopback.
 
-Search returns up to 10 items from the provider's first page. This provider covers public search and user-triggered replies. Use Official X API or Treg for Inbox, DMs, and Follow. Live posting depends on the provider, session, credits, and X accepting the reply. Follow the applicable [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
+Search returns up to 10 items from the provider's first page. This provider supports public search, posting, and public Inbox conversations. Use Official X API or Treg for DMs and Follow. Live posting depends on the provider, session, credits, and X accepting the reply. Follow the applicable [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
 
 [TwitterAPI.io search docs](https://docs.twitterapi.io/api-reference/endpoint/tweet_advanced_search) · [TwitterAPI.io public reply docs](https://docs.twitterapi.io/api-reference/endpoint/create_tweet_v2)
+
+## Publish a post and reply from Inbox
+
+- After connecting, select **Create post**. Write the post, add hashtags (for example `#SingaporeEvents`), and optionally attach up to four JPEG, PNG or WebP images (5 MB each). Choose **Publish post** to post from the selected account. The composer links to the published post on success.
+- Direct X users need to reconnect to authorize `media.write`. With Treg, the connected X account must grant access to media uploads. With TwitterAPI.io, the posting session and credits must cover media uploads and posting.
+- Keep Polluxa open. Replies to a post you published are checked automatically and open a public conversation with that responder. You can select **Reply** on a specific message in the conversation and send from Polluxa. The provider can still reject replies based on X rules. **View on X** opens the original reply if you need to continue there.
+- TwitterAPI.io now also supports public conversations in Inbox. DM and Follow actions remain available through Official X API or Treg. Conversation data still follows the local session lifetime.

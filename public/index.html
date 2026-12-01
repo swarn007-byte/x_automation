@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="shell bar">
       <div class="wordmark"><span class="brand-mark" aria-hidden="true">✦</span> Polluxa<span class="product">X Workspace</span></div>
-      <div class="account-group"><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
+      <div class="account-group"><button id="create-post" class="primary" type="button" hidden>Create post</button><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
     </div>
   </header>
   <main class="shell">
@@ -61,7 +61,7 @@
     </section>
     <section id="inbox" class="inbox-panel" aria-labelledby="inbox-heading" hidden>
       <div class="inbox-top">
-        <div><h2 id="inbox-heading" tabindex="-1">Inbox</h2><p>Public replies and direct messages on X.</p></div>
+        <div><h2 id="inbox-heading" tabindex="-1">Inbox</h2><p id="inbox-description">Public replies and direct messages on X.</p></div>
         <button id="inbox-back" type="button">Back to search</button>
       </div>
       <div class="inbox-layout">
@@ -82,7 +82,8 @@
             <div id="chat-messages" class="chat-messages" aria-label="Messages"></div>
             <form id="chat-form">
               <label for="chat-text" id="chat-label">Write a reply</label>
-              <textarea id="chat-text" required placeholder="Write your message…"></textarea>
+              <p id="chat-target"></p>
+              <textarea id="chat-text" aria-describedby="chat-target" required placeholder="Write your message…"></textarea>
               <button type="submit" class="primary">Send on X</button>
             </form>
             <p id="chat-status" role="status"></p>
@@ -90,6 +91,30 @@
         </div>
       </div>
     </section>
+    <dialog id="post-dialog" aria-labelledby="post-title">
+      <form id="post-form">
+        <header class="compose-header">
+          <div><h2 id="post-title">Create an X post</h2><p id="post-identity"></p></div>
+          <button type="button" id="post-cancel" aria-label="Close composer">×</button>
+        </header>
+        <div class="compose-body">
+          <div class="compose-label"><label for="post-text">Post text</label><span id="post-count">0 characters</span></div>
+          <textarea id="post-text" name="text" rows="4" maxlength="4000" placeholder="What do you want to share?"></textarea>
+          <label for="post-hashtags">Hashtags</label>
+          <input id="post-hashtags" name="hashtags" maxlength="1000" placeholder="#SingaporeEvents #StartupMeetup" aria-describedby="hashtag-help">
+          <p id="hashtag-help" class="compose-hint">Separate tags with spaces or commas.</p>
+          <div id="post-tags" class="tag-preview" aria-hidden="true"></div>
+          <label for="post-images">Images</label>
+          <input id="post-images" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-describedby="image-help">
+          <p id="image-help" class="compose-hint">Up to four JPEG, PNG or WebP images. 5 MB each.</p>
+          <ul id="post-attachments" aria-label="Selected images"></ul>
+        </div>
+        <footer class="compose-footer">
+          <p id="post-feedback" role="status" aria-live="polite"></p>
+          <button id="post-publish" type="submit" class="primary">Publish post</button>
+        </footer>
+      </form>
+    </dialog>
     <div id="inbox-toast" class="inbox-toast" hidden><button id="toast-open" type="button"></button><button id="toast-dismiss" type="button" aria-label="Dismiss notification">×</button></div>
     <p id="status" role="status" aria-live="polite">Loading workspace…</p>
     <section id="results" aria-label="Search results"></section>

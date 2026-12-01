@@ -3,6 +3,7 @@ import express from 'express';
 import session from 'express-session';
 import { createInbox } from './inbox.js';
 import { twitterApi } from './twitterapi.js';
+import { createPublishing } from './publishing.js';
 
 const host = process.env.HOST || '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -77,7 +78,9 @@ async function xRequest(provider, path, token, options = {}) {
       402: useTreg
         ? 'Billing blocked this request. Check your Treg starter credit and X connection.'
         : 'X rejected the request for billing. Check credits in the X Developer Console.',
-      403: 'X denied this action. Check the provider permissions or whether the target post is eligible.',
+      403: path === '/media/upload'
+        ? 'X denied the image upload. Reconnect X with media.write permission or check your Treg connection.'
+        : 'X denied this action. Check the provider permissions or whether the target post is eligible.',
       429: 'X rate limit reached. Wait before trying again.'
     };
     const error = new Error(messages[upstream.status] || 'X could not complete this request.');
@@ -103,9 +106,10 @@ app.post('/api/treg/connect', async (req, res) => {
 
 app.post('/api/twitterapi/connect', async (req, res) => {
   if (!providers.twitterapi) return res.status(503).json({ error: 'Complete the local TwitterAPI.io setup first.' });
+  const account = await twitter.profile(requestedHandle);
   await regenerate(req);
   req.session.provider = 'twitterapi';
-  req.session.account = { username: requestedHandle };
+  req.session.account = account;
   await save(req);
   res.json({ account: req.session.account });
 });
@@ -120,7 +124,7 @@ app.get('/auth/x', async (req, res) => {
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: 'tweet.read tweet.write users.read follows.write dm.read dm.write',
+    scope: 'tweet.read tweet.write users.read follows.write dm.read dm.write media.write',
     state,
     code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256'
@@ -162,7 +166,9 @@ app.get('/auth/x/callback', async (req, res) => {
   }
 });
 
-const inbox = createInbox(xRequest);
+const inbox = createInbox((req, path, options) => req.session.provider === 'twitterapi'
+  ? twitter.inboxRequest(path, options, req.session.account)
+  : xRequest(req.session.provider, path, req.session.token, options));
 
 app.post('/api/disconnect', (req, res, next) => {
   inbox.clear(req.sessionID);
@@ -172,16 +178,14 @@ app.post('/api/disconnect', (req, res, next) => {
   });
 });
 
-app.use(['/api/posts', '/api/replies', '/api/inbox'], (req, res, next) => {
+app.use(['/api/posts', '/api/replies', '/api/inbox', '/api/publish'], (req, res, next) => {
   if (!req.session.account || !Object.hasOwn(providers, req.session.provider) || !providers[req.session.provider] ||
       (req.session.provider === 'direct' && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
 
-app.use('/api/inbox', (req, res, next) => {
-  if (req.session.provider === 'twitterapi') return res.status(403).json({ error: 'Inbox is available with Official X API and Treg.' });
-  next();
-}, inbox.router);
+app.use('/api/inbox', inbox.router);
+app.use('/api/publish', createPublishing({ xRequest, twitter, inbox }));
 
 app.get('/api/posts', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';

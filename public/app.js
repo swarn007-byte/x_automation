@@ -1,4 +1,5 @@
 import { createInbox } from './inbox.js';
+import { createPublisher } from './publishing.js';
 
 const accountArea = document.querySelector('#account');
 const searchForm = document.querySelector('#search');
@@ -20,16 +21,17 @@ function element(tag, text, className) {
 async function api(path, data) {
   const response = await fetch(path, data === undefined ? {} : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
+    headers: data instanceof FormData ? {} : { 'Content-Type': 'application/json' },
+    body: data instanceof FormData ? data : JSON.stringify(data)
   });
   if (response.status === 204) return;
-  const body = await response.json();
+  const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || 'Request failed.');
   return body;
 }
 
 const inbox = createInbox(api);
+const publisher = createPublisher(api, () => inbox.refresh());
 const connections = document.querySelector('#connections');
 const discovery = document.querySelector('#discovery');
 const headline = document.querySelector('#headline');
@@ -66,7 +68,8 @@ function renderProviders() {
 }
 
 function renderAccount() {
-  inbox.setAccount(provider === 'twitterapi' ? null : account);
+  inbox.setAccount(account, provider === 'twitterapi');
+  publisher.setAccount(account, provider);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);
   discovery.hidden = !account;

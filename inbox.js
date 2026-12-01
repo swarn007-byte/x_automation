@@ -19,7 +19,7 @@ function commentId(value) {
   }
 }
 
-export function createInbox(xRequest) {
+export function createInbox(request) {
   const router = Router();
   const sessions = new Map();
   const expire = setInterval(() => {
@@ -27,17 +27,16 @@ export function createInbox(xRequest) {
   }, 60_000);
   expire.unref();
 
-  const request = (req, path, options) => xRequest(req.session.provider, path, req.session.token, options);
   function state(req) {
     if (!sessions.has(req.sessionID)) sessions.set(req.sessionID, {
-      tracked: new Map(), threads: new Map(), seen: new Set(), dms: false, lastSync: 0
+      tracked: new Map(), published: new Map(), threads: new Map(), seen: new Set(), dms: false, lastSync: 0
     });
     const value = sessions.get(req.sessionID);
     value.touched = Date.now();
     return value;
   }
 
-  function add(data, { id, kind, authorId, handle, seed, messageId, ...message }) {
+  function add(data, { id, kind, authorId, handle, seed, messageId, publishedPost, ...message }) {
     if (!isId(messageId) || data.seen.has(messageId)) return;
     data.seen.add(messageId);
     if (data.seen.size > 2000) data.seen.delete(data.seen.values().next().value);
@@ -47,6 +46,7 @@ export function createInbox(xRequest) {
     }
     const thread = data.threads.get(id);
     if (handle) thread.handle = handle;
+    if (publishedPost) thread.publishedPost = publishedPost;
     thread.messages.push({ ...message, id: messageId, url: kind === 'public' ? statusUrl(messageId) : undefined });
     thread.messages = thread.messages.sort((a, b) => a.date.localeCompare(b.date)).slice(-40);
     thread.unread++;
@@ -59,7 +59,8 @@ export function createInbox(xRequest) {
 
   async function publicReplies(req, data) {
     const trackedSnapshot = new Map(data.tracked);
-    const ids = [...new Set([...trackedSnapshot.values()].map(entry => entry.conversationId))];
+    const published = new Map(data.published);
+    const ids = [...new Set([...trackedSnapshot.values()].map(entry => entry.conversationId).concat([...published.keys()]))];
     const automaticScope = 'to:' + req.session.account.username;
     const scopes = [automaticScope];
     for (let offset = 0; offset < ids.length; offset += 10) {
@@ -96,18 +97,23 @@ export function createInbox(xRequest) {
         if (!isId(parent) || !isId(post.author_id) || post.author_id === req.session.account.id) continue;
         const tracked = trackedSnapshot.get(parent);
         const original = parents.get(parent);
-        const ownComment = original?.author_id === req.session.account.id ||
-          (!original?.author_id && post.in_reply_to_user_id === req.session.account.id);
-        if (tracked ? tracked.authorId !== post.author_id : !automatic || !ownComment) continue;
         const root = post.conversation_id || original?.conversation_id;
+        const publishedPost = published.get(root) || published.get(parent) ||
+          (root === parent && original?.author_id === req.session.account.id ? {
+            id: parent, text: original.text || '', outgoing: true, url: statusUrl(parent),
+            date: original.created_at || post.created_at || new Date().toISOString()
+          } : undefined);
+        const ownComment = published.has(parent) || original?.author_id === req.session.account.id ||
+          (!original?.author_id && post.in_reply_to_user_id === req.session.account.id);
+        if (tracked ? tracked.authorId !== post.author_id : !(automatic || publishedPost) || !ownComment) continue;
         const threadId = tracked?.threadId || 'public-' + (isId(root) ? root : parent) + '-' + post.author_id;
-        const seed = tracked?.seed || (original ? {
+        const seed = tracked?.seed || publishedPost || (original ? {
           id: parent, text: original.text || '', date: original.created_at || post.created_at || new Date().toISOString(),
           outgoing: true, url: statusUrl(parent)
         } : undefined);
         add(data, {
           id: threadId, kind: 'public', authorId: post.author_id,
-          handle: users.get(post.author_id) || tracked?.handle, seed,
+          handle: users.get(post.author_id) || tracked?.handle, seed, publishedPost,
           text: post.text || '', date: post.created_at || new Date().toISOString(), messageId: post.id
         });
       }
@@ -187,6 +193,9 @@ export function createInbox(xRequest) {
 
   router.post('/dm-access', (req, res) => {
     const data = state(req);
+    if (req.session.provider === 'twitterapi') {
+      return res.status(403).json({ error: 'Use Official X API or Treg for DMs.' });
+    }
     data.dms = req.body?.enabled === true;
     if (data.dms) {
       for (const messageId of data.dmSeen || []) data.seen.delete(messageId);
@@ -229,8 +238,11 @@ export function createInbox(xRequest) {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const length = thread.kind === 'public' ? 280 : 10000;
     if (!text || [...text].length > length) return res.status(400).json({ error: `Enter 1 to ${length} characters.` });
-    if (!thread.targetId || req.body?.targetId !== thread.targetId) return res.status(409).json({ error: 'A new message arrived. Refresh the conversation and try again.' });
-    const targetId = thread.targetId;
+    const targetId = req.body?.targetId;
+    const validTarget = thread.kind === 'public'
+      ? isId(targetId) && thread.messages.some(message => message.id === targetId && !message.outgoing)
+      : targetId && targetId === thread.targetId;
+    if (!validTarget) return res.status(409).json({ error: 'That message is no longer available. Refresh the conversation and select it again.' });
     const result = thread.kind === 'public'
       ? await request(req, '/tweets', requestBody({ text, reply: { in_reply_to_tweet_id: targetId } }))
       : await request(req, `/dm_conversations/${encodeURIComponent(thread.id.slice(3))}/messages`, requestBody({ text }));
@@ -250,5 +262,14 @@ export function createInbox(xRequest) {
     res.status(201).json({ thread });
   });
 
-  return { router, clear: id => sessions.delete(id) };
+  return {
+    router,
+    registerPost(req, post) {
+      const data = state(req);
+      if (data.published.size >= 10) data.published.delete(data.published.keys().next().value);
+      data.published.set(post.id, { ...post, outgoing: true, date: new Date().toISOString() });
+      data.lastSync = 0;
+    },
+    clear: id => sessions.delete(id)
+  };
 }
