@@ -52,7 +52,12 @@ export function createPublishing({ xRequest, twitter, inbox }) {
     if (!text && !images.length) return res.status(400).json({ error: 'Add text, a hashtag or an image before publishing.' });
     if (pending.has(req.sessionID)) return res.status(409).json({ error: 'A post is already being published. Wait for it to finish.' });
 
-    const { provider, token } = req.session;
+    const { provider, token, scopes } = req.session;
+    if (images.length && provider === 'direct' && scopes && !scopes.includes('media.write')) {
+      return res.status(403).json({
+        error: 'This X connection did not grant media.write. Disconnect and use Connect with X to authorize media uploads. No post was published.'
+      });
+    }
     const request = (path, body) => xRequest(provider, path, token, jsonWrite(body));
     pending.add(req.sessionID);
     let publishing = false;

@@ -78,8 +78,10 @@ async function xRequest(provider, path, token, options = {}) {
       402: useTreg
         ? 'Billing blocked this request. Check your Treg starter credit and X connection.'
         : 'X rejected the request for billing. Check credits in the X Developer Console.',
-      403: path === '/media/upload'
-        ? 'X denied the image upload. Reconnect X with media.write permission or check your Treg connection.'
+      403: path === '/media/upload' && useTreg
+        ? 'Image upload was denied through Treg (HTTP 403). Check whether your Treg X connection supports media uploads. No post was published.'
+        : path === '/media/upload'
+        ? 'X denied the image upload (HTTP 403). Check the app’s write permissions in the X Developer Portal, then reconnect through Official X API. No post was published.'
         : 'X denied this action. Check the provider permissions or whether the target post is eligible.',
       429: 'X rate limit reached. Wait before trying again.'
     };
@@ -187,6 +189,7 @@ app.get('/auth/x/callback', async (req, res) => {
     await regenerate(req);
     req.session.provider = 'direct';
     req.session.token = tokens.access_token;
+    if (typeof tokens.scope === 'string') req.session.scopes = tokens.scope.trim().split(/\s+/);
     req.session.account = { id: data.id, username: data.username };
     await save(req);
     res.redirect('/');
