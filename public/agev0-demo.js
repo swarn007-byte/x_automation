@@ -1,4 +1,5 @@
 import { element, sourceDetails } from './agev0-sources.js';
+import { createLibrary } from './agev0-library.js';
 
 const get = id => document.getElementById(id);
 const thread = get('demo-thread');
@@ -8,6 +9,15 @@ const activity = get('demo-status');
 const drafts = new Map();
 const sent = new Map();
 let sample, active, pending, generation = 0;
+
+createLibrary(get('add-docs'), 'demo', () => {
+  if (!sample) return;
+  generation++;
+  drafts.clear();
+  active = pending = null;
+  renderThread();
+  renderStudio();
+});
 
 async function load(path, body) {
   const response = await fetch('/api/agev0/demo' + path, body ? {
@@ -78,6 +88,7 @@ function renderStudio(focus = false) {
     const flag = result.status === 'review';
     const badge = element('span', flag ? 'Needs your reply' : 'Source-backed draft', 'review-badge' + (flag ? ' attention' : ''));
     studio.append(badge);
+    if (result.notice) studio.append(element('p', result.notice));
     if (flag) studio.append(element('p', result.reason));
     if (result.sources.length) studio.append(sourceDetails(result.sources, 'View source' + (result.sources.length > 1 ? 's' : '')));
 

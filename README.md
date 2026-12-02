@@ -15,7 +15,7 @@ The connection screen shows both providers. Add either or both sets of credentia
 
 ## Connect a real X account
 
-Requires Node.js 22+. Run `npm ci` to install dependencies.
+Requires Node.js 22.13 or newer. Run `npm ci` to install dependencies.
 
 1. Create an X Developer App with OAuth 2.0 User Authentication and Read and Write permissions. Register `http://localhost:3000/auth/x/callback` as the callback URL. Keep the browser origin and redirect URI consistent.
 2. Copy `.env.example` to `.env`. Set the X OAuth 2.0 Client ID, and the Client Secret for a confidential app. Set a random `SESSION_SECRET`, for example with `openssl rand -hex 32`.
@@ -60,3 +60,25 @@ Open **Agev0 demo** from the top bar or go to `/agev0.html`. The demo uses a sma
 For live drafts on public replies to your posts, set `AGEV0_XAI_API_KEY` in the ignored local `.env` and restart. Optionally set `AGEV0_XAI_MODEL` to a compatible Grok chat model. Click **Draft with Agev0** below a comment to send that public comment, its immediate parent, and selected source excerpts to Grok for drafting. Only an explicit **Send on X** publishes. Source excerpts and any edit are visible on the sent reply for the current session.
 
 Agev0 searches the current post and other posts available to the session. With Grok configured, it also tries to fetch up to 50 recent posts through Official X API or Treg. If the provider cannot serve those posts or you use TwitterAPI.io, it uses session posts. Profile posts are filtered by topic before ranking excerpts. Questions with insufficient evidence or a failed model request remain available for a manual reply.
+
+### Add Docs and persistent indexing
+
+Use PostgreSQL 17 with pgvector. One way to start a local database is:
+
+```sh
+agev0_db_password="$(openssl rand -hex 24)"
+docker run -d --name agev0-postgres -p 127.0.0.1:5543:5432 \
+  -v agev0-postgres:/var/lib/postgresql/data \
+  -e POSTGRES_USER=agev0 -e POSTGRES_DB=agev0 \
+  -e POSTGRES_PASSWORD="$agev0_db_password" pgvector/pgvector:pg17
+export AGEV0_DATABASE_URL="postgresql://agev0:$agev0_db_password@127.0.0.1:5543/agev0"
+npm ci && npm start
+```
+
+Use the same URL in your ignored local `.env` if you want to start from a different shell. Restart the existing container with `docker start agev0-postgres`. The named volume retains the index. Agev0 initializes its tables and the vector extension on the first index request. For an existing database, configure its URL and have pgvector enabled.
+
+- Open **Add Docs** from the connected workspace or the local Agev0 demo. Upload a text-based PDF, DOCX, or UTF-8 TXT up to 5 MB. PDF excerpts keep page references, and DOCX and TXT preserve detected headings. The index stores extracted text and source labels for citations. **Remove** deletes that document’s indexed text.
+- A connected X account retains its library after restarting the app and reconnecting the same account. The demo library is separate and tied to its browser session. Try a TXT containing `Travel reimbursement is capped at 500 rupees.`, then draft a reply to the demo’s travel reimbursement question.
+- An optional X post ID restricts a live uploaded document to that post’s thread. Agev0 indexes accessible X profile posts when drafting. This version uses the existing recent-profile fetch and does not run a background backfill.
+- With a database configured, keyword retrieval works without extra services. For hybrid retrieval, set `AGEV0_EMBED_URL` to an OpenAI-compatible embeddings endpoint serving `intfloat/multilingual-e5-small` (384 dimensions). Agev0 sends passages and contextual queries to that endpoint. It combines keyword and pgvector results before selecting evidence. Upload a previously indexed document again to add its missing embeddings. If the endpoint is unavailable, documents remain searchable by keyword.
+- Live drafting with Grok uses the selected excerpts as model input. The demo drafts from its retrieved excerpts locally. Both flows let the user review and edit before a send.

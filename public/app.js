@@ -1,11 +1,14 @@
 import { createInbox } from './inbox.js';
 import { createPublisher } from './publishing.js';
+import { createLibrary } from './agev0-library.js';
 
 const accountArea = document.querySelector('#account');
 const searchForm = document.querySelector('#search');
 const searchButton = document.querySelector('#search-button');
 const results = document.querySelector('#results');
 const status = document.querySelector('#status');
+const addDocs = document.querySelector('#add-docs');
+createLibrary(addDocs, 'live');
 let account;
 let provider;
 let providers;
@@ -72,6 +75,7 @@ function renderAccount() {
   publisher.setAccount(account, provider);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);
+  addDocs.hidden = !account;
   discovery.hidden = !account;
   headline.replaceChildren(document.createTextNode(account ? 'Find events on X' : 'Connect X'), element('span', '.'));
   intro.textContent = account

@@ -21,7 +21,7 @@ function commentId(value) {
   }
 }
 
-export function createInbox(request) {
+export function createInbox(request, index) {
   const router = Router();
   const sessions = new Map();
   const expire = setInterval(() => {
@@ -264,7 +264,7 @@ export function createInbox(request) {
     const data = req.inboxState;
     const sessionPosts = [...data.published.values(), ...[...data.threads.values()].flatMap(thread =>
       thread.publishedPost ? [thread.publishedPost] : [])];
-    if (req.session.provider === 'twitterapi' || !process.env.AGEV0_XAI_API_KEY?.trim()) return sessionPosts;
+    if (req.session.provider === 'twitterapi' || (!index && !process.env.AGEV0_XAI_API_KEY?.trim())) return sessionPosts;
     if (!data.agev0Profile || Date.now() >= data.agev0Profile.expires) {
       const author = req.session.account.id;
       const query = 'max_results=50&exclude=retweets,replies&tweet.fields=author_id';
@@ -288,9 +288,24 @@ export function createInbox(request) {
     data.drafting = true;
     try {
       const parent = thread.messages.find(message => message.id === target.parentId);
-      const result = await draftReply({
-        comment: target, parent, post: thread.publishedPost, profile: await profilePosts(req)
-      });
+      const input = { comment: target, parent, post: thread.publishedPost, profile: await profilePosts(req) };
+      let indexed = [];
+      let unavailable = false;
+      if (index) {
+        const account = 'x:' + req.session.account.id;
+        try {
+          await index.indexPosts(account, [input.post, ...input.profile]);
+        } catch {
+          unavailable = true;
+        }
+        try {
+          indexed = await index.retrieve(account, input, { keywordOnly: !process.env.AGEV0_XAI_API_KEY?.trim() });
+        } catch {
+          unavailable = true;
+        }
+      }
+      const result = await draftReply({ ...input, indexed });
+      if (unavailable) result.notice = 'The source index was partly unavailable. Review the excerpts before using this result.';
       if (result.status === 'draft') {
         const id = randomUUID();
         if (data.drafts.size >= 30) data.drafts.delete(data.drafts.keys().next().value);

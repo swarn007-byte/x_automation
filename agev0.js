@@ -11,6 +11,7 @@ const aliases = new Map(Object.entries({
 const words = value => new Set((value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])
   .filter(word => !stopWords.has(word)).map(word => aliases.get(word) || word));
 const overlap = (left, right) => [...left].filter(word => right.has(word)).length;
+export const searchTerms = text => [...words(text.replace(/@\w+/g, ''))];
 const urls = text => twitterText.extractUrls(text);
 const needsReview = reason => ({ status: 'review', reason, sources: [] });
 
@@ -69,12 +70,24 @@ async function writeWithGrok({ comment, parent, post, sources }, key, model) {
   return JSON.parse((await response.json()).choices[0].message.content);
 }
 
-export async function draftReply({ comment, parent, post, profile, demo = false }) {
-  const sources = retrieveSources({ comment, parent, post, profile });
-  if (!sources.length) return needsReview('No relevant source found for this question in the available posts.');
+export async function draftReply({ comment, parent, post, profile, indexed = [], demo = false }) {
+  const local = retrieveSources({ comment, parent, post, profile });
+  const deduped = new Map();
+  for (const source of [...indexed, ...local]) {
+    const identity = (source.url || source.id) + ':' + source.excerpt;
+    if (!deduped.has(identity)) deduped.set(identity, source);
+  }
+  const sources = [...deduped.values()].slice(0, 5).map((source, i) => ({ ...source, key: String(i + 1) }));
+  if (!sources.length) return needsReview('No relevant source found for this question in the available posts or documents.');
   if (demo) {
-    const source = sources[0];
-    return { status: 'draft', method: 'sample', text: source.excerpt, sources: [source] };
+    const query = words(comment.text);
+    for (const source of sources) {
+      const text = source.excerpt.split(/\n+|(?<=[.!?])\s+/u)
+        .filter(part => twitterText.parseTweet(part.trim()).valid)
+        .sort((a,b) => overlap(query, words(b)) - overlap(query, words(a)))[0]?.trim();
+      if (text && overlap(query, words(text))) return { status: 'draft', method: 'sample', text, sources: [source] };
+    }
+    return { status: 'review', reason: 'The match needs a manual reply. Review the source excerpt below.', sources };
   }
   const key = process.env.AGEV0_XAI_API_KEY?.trim();
   if (!key) return {

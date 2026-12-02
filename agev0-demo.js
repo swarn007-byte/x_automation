@@ -22,11 +22,26 @@ const comments = [
   { id: 'travel', handle: 'arjun_builds', initials: 'A', text: 'Travel reimbursement milega?', time: '10:46' }
 ];
 
-export const agev0Demo = Router();
-agev0Demo.get('/', (req, res) => res.json({ post, comments, profile }));
-agev0Demo.post('/draft', async (req, res) => {
-  const comment = comments.find(entry => entry.id === req.body?.commentId);
-  if (!comment) return res.status(404).json({ error: 'Select a demo comment first.' });
-  const parent = comments.find(entry => entry.id === comment.parentId);
-  res.json(await draftReply({ comment, parent, post, profile, demo: true }));
-});
+export function createAgev0Demo(index) {
+  const router = Router();
+  router.get('/', (req, res) => res.json({ post, comments, profile }));
+  router.post('/draft', async (req, res) => {
+    const comment = comments.find(entry => entry.id === req.body?.commentId);
+    if (!comment) return res.status(404).json({ error: 'Select a demo comment first.' });
+    const parent = comments.find(entry => entry.id === comment.parentId);
+    const account = req.session.agev0DemoAccount;
+    let indexed = [];
+    let unavailable = false;
+    if (index && account) {
+      try {
+        indexed = await index.retrieve(account, { comment, parent, post }, { keywordOnly: true });
+      } catch {
+        unavailable = true;
+      }
+    }
+    const result = await draftReply({ comment, parent, post, profile, indexed, demo: true });
+    if (unavailable) result.notice = 'The source index is unavailable. This result uses the demo posts.';
+    res.json(result);
+  });
+  return router;
+}

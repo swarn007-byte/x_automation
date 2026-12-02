@@ -54,6 +54,7 @@ export function createInbox(api) {
       : result ? 'Needs your reply' : 'Agev0 is looking for sources…';
     assistant.append(make('strong', title));
     if (result?.reason) assistant.append(make('p', result.reason));
+    if (result?.notice) assistant.append(make('p', result.notice));
     if (result?.status === 'draft' && !draftWork.applied) {
       assistant.append(make('p', result.text));
       const use = make('button', 'Use draft');

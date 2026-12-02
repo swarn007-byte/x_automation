@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import express from 'express';
 import session from 'express-session';
 import { createInbox } from './inbox.js';
-import { agev0Demo } from './agev0-demo.js';
+import { createAgev0Demo } from './agev0-demo.js';
+import { createAgev0Index } from './agev0-index.js';
+import { createAgev0Library } from './agev0-library.js';
 import { twitterApi } from './twitterapi.js';
 import { createPublishing } from './publishing.js';
 
@@ -199,9 +201,10 @@ app.get('/auth/x/callback', async (req, res) => {
   }
 });
 
+const agev0Index = createAgev0Index(process.env.AGEV0_DATABASE_URL?.trim(), process.env.AGEV0_EMBED_URL?.trim());
 const inbox = createInbox((req, path, options) => req.session.provider === 'twitterapi'
   ? twitter.inboxRequest(path, options, req.session.account)
-  : xRequest(req.session.provider, path, req.session.token, options));
+  : xRequest(req.session.provider, path, req.session.token, options), agev0Index);
 
 app.post('/api/disconnect', (req, res, next) => {
   inbox.clear(req.sessionID);
@@ -211,14 +214,15 @@ app.post('/api/disconnect', (req, res, next) => {
   });
 });
 
-app.use(['/api/posts', '/api/replies', '/api/inbox', '/api/publish'], (req, res, next) => {
+app.use(['/api/posts', '/api/replies', '/api/inbox', '/api/publish', '/api/agev0/library/live'], (req, res, next) => {
   if (!req.session.account || !Object.hasOwn(providers, req.session.provider) || !providers[req.session.provider] ||
       (req.session.provider === 'direct' && !req.session.token)) return res.status(401).json({ error: 'Connect X first.' });
   next();
 });
 
 app.use('/api/inbox', inbox.router);
-app.use('/api/agev0/demo', agev0Demo);
+app.use('/api/agev0/demo', createAgev0Demo(agev0Index));
+app.use('/api/agev0/library', createAgev0Library(agev0Index, local));
 app.use('/api/publish', createPublishing({ xRequest, twitter, inbox }));
 
 app.get('/api/posts', async (req, res) => {

@@ -11,7 +11,7 @@ export function sourceDetails(sources, label = 'View sources') {
   const list = element('ul');
   for (const source of sources) {
     const item = element('li');
-    item.append(element('strong', source.label), element('p', source.excerpt));
+    item.append(element('strong', source.label + (source.location ? ' · ' + source.location : '')), element('p', source.excerpt));
     if (source.url) {
       const link = element('a', 'View post on X ↗');
       link.href = source.url;
