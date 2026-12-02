@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
+import { draftReply } from './agev0.js';
 
 const isId = value => typeof value === 'string' && /^\d{1,20}$/.test(value);
 const statusUrl = id => `https://x.com/i/status/${id}`;
@@ -29,7 +31,8 @@ export function createInbox(request) {
 
   function state(req) {
     if (!sessions.has(req.sessionID)) sessions.set(req.sessionID, {
-      tracked: new Map(), published: new Map(), threads: new Map(), seen: new Set(), dms: false, lastSync: 0
+      tracked: new Map(), published: new Map(), threads: new Map(), seen: new Set(), drafts: new Map(),
+      dms: false, lastSync: 0
     });
     const value = sessions.get(req.sessionID);
     value.touched = Date.now();
@@ -257,6 +260,49 @@ export function createInbox(request) {
     res.json({ follow: thread.follow });
   });
 
+  async function profilePosts(req) {
+    const data = req.inboxState;
+    const sessionPosts = [...data.published.values(), ...[...data.threads.values()].flatMap(thread =>
+      thread.publishedPost ? [thread.publishedPost] : [])];
+    if (req.session.provider === 'twitterapi' || !process.env.AGEV0_XAI_API_KEY?.trim()) return sessionPosts;
+    if (!data.agev0Profile || Date.now() >= data.agev0Profile.expires) {
+      const author = req.session.account.id;
+      const query = 'max_results=50&exclude=retweets,replies&tweet.fields=author_id';
+      const pending = request(req, `/users/${encodeURIComponent(author)}/tweets?${query}`).then(result =>
+        (result.data || []).filter(post => isId(post.id) && post.author_id === author && typeof post.text === 'string')
+          .map(post => ({ id: post.id, text: post.text, url: statusUrl(post.id) }))
+      ).catch(() => []);
+      data.agev0Profile = { pending, expires: Date.now() + 5 * 60_000 };
+    }
+    return sessionPosts.concat(await data.agev0Profile.pending);
+  }
+
+  router.post('/threads/:id/draft', async (req, res) => {
+    const thread = req.thread;
+    const target = thread.messages.find(message => message.id === req.body?.targetId && !message.outgoing);
+    if (!thread.publishedPost || !target) {
+      return res.status(400).json({ error: 'Choose a public comment on one of your posts.' });
+    }
+    const data = req.inboxState;
+    if (data.drafting) return res.status(409).json({ error: 'Agev0 is preparing another draft.' });
+    data.drafting = true;
+    try {
+      const parent = thread.messages.find(message => message.id === target.parentId);
+      const result = await draftReply({
+        comment: target, parent, post: thread.publishedPost, profile: await profilePosts(req)
+      });
+      if (result.status === 'draft') {
+        const id = randomUUID();
+        if (data.drafts.size >= 30) data.drafts.delete(data.drafts.keys().next().value);
+        data.drafts.set(id, { threadId: thread.id, targetId: target.id, sources: result.sources, text: result.text });
+        result.id = id;
+      }
+      res.json(result);
+    } finally {
+      data.drafting = false;
+    }
+  });
+
   router.post('/threads/:id/reply', async (req, res) => {
     const thread = req.thread;
     const data = req.inboxState;
@@ -268,25 +314,40 @@ export function createInbox(request) {
       ? isId(targetId) && thread.messages.some(message => message.id === targetId && !message.outgoing)
       : targetId && targetId === thread.targetId;
     if (!validTarget) return res.status(409).json({ error: 'That message is no longer available. Refresh the conversation and select it again.' });
-    const result = thread.kind === 'public'
-      ? await request(req, '/tweets', requestBody({ text, reply: { in_reply_to_tweet_id: targetId } }))
-      : await request(req, `/dm_conversations/${encodeURIComponent(thread.id.slice(3))}/messages`, requestBody({ text }));
-    const id = thread.kind === 'public' ? result.data?.id : result.data?.dm_event_id;
-    if (!isId(id)) throw new Error('Unexpected X response after sending.');
-    const date = new Date().toISOString();
-    if (!thread.messages.some(message => message.id === id)) {
-      thread.messages.push({ id, text, date, outgoing: true, parentId: targetId, url: thread.kind === 'public' ? statusUrl(id) : undefined });
+    const draftId = req.body?.draftId;
+    const draft = data.drafts.get(draftId);
+    if (draftId && (!draft || draft.threadId !== thread.id || draft.targetId !== targetId || draft.sending)) {
+      return res.status(409).json({ error: 'This Agev0 draft is unavailable. Generate a new draft or send a manual reply.' });
     }
-    thread.updated = date;
-    if (thread.kind === 'public') {
-      // Keep tracking a conversation after responding to it.
-      const tracked = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
-      if (tracked && data.tracked.get(tracked.id) === tracked) {
-        data.tracked.delete(tracked.id);
-        data.tracked.set(id, { ...tracked, id });
+    if (draft) draft.sending = true;
+    try {
+      const result = thread.kind === 'public'
+        ? await request(req, '/tweets', requestBody({ text, reply: { in_reply_to_tweet_id: targetId } }))
+        : await request(req, `/dm_conversations/${encodeURIComponent(thread.id.slice(3))}/messages`, requestBody({ text }));
+      const id = thread.kind === 'public' ? result.data?.id : result.data?.dm_event_id;
+      if (!isId(id)) throw new Error('Unexpected X response after sending.');
+      const date = new Date().toISOString();
+      const message = thread.messages.find(message => message.id === id);
+      const agev0 = draft && { sources: draft.sources, edited: draft.text !== text };
+      if (message && agev0) message.agev0 = agev0;
+      if (!message) thread.messages.push({
+        id, text, date, outgoing: true, parentId: targetId,
+        url: thread.kind === 'public' ? statusUrl(id) : undefined, agev0
+      });
+      if (draft) data.drafts.delete(draftId);
+      thread.updated = date;
+      if (thread.kind === 'public') {
+        // Keep tracking a conversation after responding to it.
+        const tracked = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
+        if (tracked && data.tracked.get(tracked.id) === tracked) {
+          data.tracked.delete(tracked.id);
+          data.tracked.set(id, { ...tracked, id });
+        }
       }
+      res.status(201).json({ thread });
+    } finally {
+      if (draft) draft.sending = false;
     }
-    res.status(201).json({ thread });
   });
 
   return {

@@ -132,3 +132,15 @@ textarea { resize: vertical; min-height: 90px; }
 #chat-target:empty { display: none; }
 .message-reply { padding: 3px 7px; border-radius: 6px; font-size: .75rem; margin-left: 7px; }
 .message-reply[aria-pressed="true"] { background: #e6dafe; color: #3a2785; }
+
+.agev0-entry { color: #3f2b83; background: #f3edff; border-color: #e2d7fa; }
+.agev0-entry:hover, .agev0-action:hover { background: #e9ddff; }
+.agev0-action { color: #49338d; background: #f6f0ff; border-color: #dfd2fa; }
+.chat-agev0 { margin: 12px 0; padding: 13px 15px; border: 1px solid #dfd3f6; border-radius: 12px; background: #faf7ff; }
+.chat-agev0 strong { color: #463181; font-size: .86rem; }
+.chat-agev0 p { margin: 5px 0 0; font-size: .83rem; color: var(--muted); line-height: 1.5; }
+.agev0-audit { display: block; color: #463181; font-size: .75rem; margin-block: 7px; }
+.age-sources { margin: 8px 0; color: #483383; font-size: .8rem; }
+.age-sources summary { cursor: pointer; font-weight: 700; }
+.age-sources ul { margin: 7px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.age-sources li { border: 1px solid #e2d8f5; border-radius: 8px; padding: 7px 9px; background: #ffffffb8; }

@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="shell bar">
       <div class="wordmark"><span class="brand-mark" aria-hidden="true">✦</span> Polluxa<span class="product">X Workspace</span></div>
-      <div class="account-group"><button id="create-post" class="primary" type="button" hidden>Create post</button><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
+      <div class="account-group"><a class="button agev0-entry" href="/agev0.html">✦ Agev0 demo</a><button id="create-post" class="primary" type="button" hidden>Create post</button><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
     </div>
   </header>
   <main class="shell">
@@ -80,6 +80,7 @@
           <div id="chat-thread" hidden>
             <div class="inbox-top"><div><h3 id="chat-title"></h3><p id="chat-kind"></p></div><button id="chat-follow" type="button">Follow</button></div>
             <div id="chat-messages" class="chat-messages" aria-label="Messages"></div>
+            <div id="chat-agev0" class="chat-agev0" aria-live="polite" hidden></div>
             <form id="chat-form">
               <label for="chat-text" id="chat-label">Write a reply</label>
               <p id="chat-target"></p>

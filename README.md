@@ -52,3 +52,11 @@ Search returns up to 10 items from the provider's first page. This provider supp
 - Direct X users need to reconnect to authorize `media.write`. With Treg, the connected X account must grant access to media uploads. With TwitterAPI.io, the posting session and credits must cover media uploads and posting.
 - After publishing, select **Open Inbox** to see the post under **Waiting for reply**. Keep Polluxa open to check for replies automatically. Each of your posts has one Inbox thread with the replies your provider can access, including replies between commenters. Select **Reply** below a comment to respond to that exact comment on X. Protected replies may be unavailable to the connected account or the provider’s search. Likes and reposts have no reply target.
 - TwitterAPI.io now also supports public conversations in Inbox. DM and Follow actions remain available through Official X API or Treg. Conversation data still follows the local session lifetime.
+
+## Agev0 reply drafts
+
+Open **Agev0 demo** from the top bar or go to `/agev0.html`. The demo uses a small sample profile and runs the same retrieval code as the Inbox. It quotes its matched source, supports editing and simulated sends, and flags questions it cannot answer. It requires neither X credentials nor a model key.
+
+For live drafts on public replies to your posts, set `AGEV0_XAI_API_KEY` in the ignored local `.env` and restart. Optionally set `AGEV0_XAI_MODEL` to a compatible Grok chat model. Click **Draft with Agev0** below a comment to send that public comment, its immediate parent, and selected source excerpts to Grok for drafting. Only an explicit **Send on X** publishes. Source excerpts and any edit are visible on the sent reply for the current session.
+
+Agev0 searches the current post and other posts available to the session. With Grok configured, it also tries to fetch up to 50 recent posts through Official X API or Treg. If the provider cannot serve those posts or you use TwitterAPI.io, it uses session posts. Profile posts are filtered by topic before ranking excerpts. Questions with insufficient evidence or a failed model request remain available for a manual reply.

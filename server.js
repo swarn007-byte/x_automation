@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import session from 'express-session';
 import { createInbox } from './inbox.js';
+import { agev0Demo } from './agev0-demo.js';
 import { twitterApi } from './twitterapi.js';
 import { createPublishing } from './publishing.js';
 
@@ -217,6 +218,7 @@ app.use(['/api/posts', '/api/replies', '/api/inbox', '/api/publish'], (req, res,
 });
 
 app.use('/api/inbox', inbox.router);
+app.use('/api/agev0/demo', agev0Demo);
 app.use('/api/publish', createPublishing({ xRequest, twitter, inbox }));
 
 app.get('/api/posts', async (req, res) => {

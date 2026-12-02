@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17192b">
+  <title>Agev0 · Polluxa Inbox</title>
+  <link rel="stylesheet" href="/agev0.css">
+  <script type="module" src="/agev0-demo.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="/"><span class="brand-icon" aria-hidden="true">✦</span>Polluxa</a>
+      <div class="masthead-actions"><span class="demo-label"><i></i> Demo workspace</span><a href="/">Back to workspace</a></div>
+    </div>
+  </header>
+  <main class="demo-shell">
+    <section class="demo-hero" aria-labelledby="demo-title">
+      <div>
+        <div class="hero-context"><span class="spark" aria-hidden="true">✦</span> Polluxa Inbox</div>
+        <h1 id="demo-title">Agev0<span>.</span></h1>
+        <p>Find the source. Draft the reply. You decide what goes out.</p>
+      </div>
+      <ol class="hero-guide">
+        <li>Pick a comment</li>
+        <li>Review the draft and its source</li>
+        <li>Edit and send in the demo</li>
+      </ol>
+    </section>
+    <p id="demo-status" role="status" hidden></p>
+    <div class="demo-workspace">
+      <section class="thread-panel" aria-labelledby="thread-heading">
+        <header class="panel-heading">
+          <div><h2 id="thread-heading">Post thread</h2><p id="thread-count"></p></div>
+          <button type="button" id="demo-reset" class="quiet">Reset demo</button>
+        </header>
+        <div id="demo-thread"></div>
+      </section>
+      <section class="review-panel" aria-labelledby="review-heading">
+        <header class="panel-heading">
+          <div class="review-brand"><span class="review-icon" aria-hidden="true">✦</span><div><h2 id="review-heading">Draft studio</h2><p>Agev0 · Human review</p></div></div>
+        </header>
+        <div id="demo-review" class="review-body" aria-live="polite"></div>
+        <details class="library" id="demo-library"><summary>Source library <span id="source-count"></span></summary><ul id="demo-library-list"></ul></details>
+      </section>
+    </div>
+    <footer class="demo-footer">Sample posts and comments. Demo drafts quote their retrieved source, and sends stay on this page.</footer>
+  </main>
+</body>
+</html>

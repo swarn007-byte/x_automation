@@ -1,3 +1,5 @@
+import { sourceDetails } from './agev0-sources.js';
+
 const get = selector => document.querySelector(selector);
 const make = (tag, text, className) => {
   const element = document.createElement(tag);
@@ -21,7 +23,9 @@ export function createInbox(api) {
   const field = get('#chat-text');
   const follow = get('#chat-follow');
   const feedback = get('#chat-status');
+  const assistant = get('#chat-agev0');
   let currentAccount, active, timer, pending, toastId, publicOnly, replyTo;
+  let draftWork;
   let rows = [], notified = new Set(), enabled = false, generation = 0;
 
   const name = entry => entry.handle ? '@' + entry.handle : 'X user ' + entry.authorId;
@@ -39,6 +43,55 @@ export function createInbox(api) {
     ['.hero', '#discovery', '#results', '#status'].forEach(selector => { get(selector).hidden = open; });
     if (open) get('#inbox-heading').focus();
     else toggle.focus();
+  }
+
+  function renderDraft() {
+    assistant.hidden = !draftWork;
+    assistant.replaceChildren();
+    if (!draftWork) return;
+    const { result } = draftWork;
+    const title = result?.status === 'draft' ? 'Agev0 draft · Review before sending'
+      : result ? 'Needs your reply' : 'Agev0 is looking for sources…';
+    assistant.append(make('strong', title));
+    if (result?.reason) assistant.append(make('p', result.reason));
+    if (result?.status === 'draft' && !draftWork.applied) {
+      assistant.append(make('p', result.text));
+      const use = make('button', 'Use draft');
+      use.type = 'button';
+      use.addEventListener('click', () => {
+        field.value = result.text;
+        draftWork.applied = true;
+        renderDraft();
+        field.focus();
+      });
+      assistant.append(use);
+    }
+    if (result?.sources?.length) assistant.append(sourceDetails(result.sources));
+  }
+
+  function chooseReply(id) {
+    if (replyTo !== id && draftWork) field.value = '';
+    if (replyTo !== id) draftWork = undefined;
+    replyTo = id;
+    feedback.textContent = '';
+  }
+
+  async function generateDraft(thread, message) {
+    chooseReply(message.id);
+    const work = draftWork = { threadId: thread.id, targetId: message.id };
+    render();
+    field.focus();
+    try {
+      work.result = await api(route(thread.id, 'draft'), { targetId: message.id });
+    } catch (error) {
+      work.result = { status: 'review', reason: error.message };
+    }
+    if (draftWork !== work || active !== thread.id) return;
+    if (work.result.status === 'draft' && !field.value.trim()) {
+      field.value = work.result.text;
+      work.applied = true;
+    }
+    render();
   }
 
   function render() {
@@ -64,6 +117,7 @@ export function createInbox(api) {
     const targetId = replyTo || (!thread.publishedPost && thread.targetId);
     const target = thread.messages.find(message => message.id === targetId);
     form.hidden = !target;
+    renderDraft();
     follow.hidden = publicOnly || thread.waiting || Boolean(thread.publishedPost);
     follow.textContent = thread.follow || 'Follow';
     follow.disabled = Boolean(thread.follow) || follow.dataset.busy === 'true';
@@ -85,6 +139,10 @@ export function createInbox(api) {
         bubble.append(make('small', 'In reply to ' + (parent.outgoing ? 'you' : name(parent))));
       }
       if (message.text) bubble.append(make('p', message.text));
+      if (message.agev0) {
+        bubble.append(make('small', 'Sent by you · Drafted by Agev0' + (message.agev0.edited ? ' · Edited' : ''), 'agev0-audit'));
+        bubble.append(sourceDetails(message.agev0.sources));
+      }
       if (message.url) {
         const link = make('a', thread.waiting ? 'View post on X' : 'View on X');
         link.href = message.url;
@@ -97,11 +155,18 @@ export function createInbox(api) {
         choose.type = 'button';
         choose.setAttribute('aria-pressed', String(message.id === targetId));
         choose.addEventListener('click', () => {
-          replyTo = message.id;
+          chooseReply(message.id);
           render();
           field.focus();
         });
         bubble.append(choose);
+        if (thread.publishedPost) {
+          const draft = make('button', '✦ Draft with Agev0', 'message-reply agev0-action');
+          draft.type = 'button';
+          draft.disabled = draftWork?.targetId === message.id && !draftWork.result;
+          draft.addEventListener('click', () => generateDraft(thread, message));
+          bubble.append(draft);
+        }
       }
       return bubble;
     }));
@@ -152,6 +217,7 @@ export function createInbox(api) {
     if (active !== id) {
       field.value = '';
       replyTo = null;
+      draftWork = undefined;
       feedback.textContent = '';
     }
     active = id;
@@ -205,10 +271,13 @@ export function createInbox(api) {
     try {
       const targetId = replyTo || (!thread.publishedPost && thread.targetId);
       if (!targetId) return;
-      await api(route(thread.id, 'reply'), { text: field.value, targetId });
+      const draftId = draftWork?.applied && draftWork.targetId === targetId ? draftWork.result.id : undefined;
+      await api(route(thread.id, 'reply'), { text: field.value, targetId, draftId });
       if (active === thread.id && version === generation) {
         field.value = '';
         replyTo = null;
+        draftWork = undefined;
+        renderDraft();
         feedback.textContent = 'Sent on X.';
       }
       if (version === generation) await refresh(false);
@@ -252,6 +321,7 @@ export function createInbox(api) {
       notified = new Set();
       active = null;
       replyTo = null;
+      draftWork = undefined;
       enabled = false;
       field.value = '';
       toast.hidden = true;
