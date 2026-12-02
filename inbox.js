@@ -73,13 +73,24 @@ export function createInbox(request, index) {
     const { provider, account: { id: author } } = req.session;
     if (!['treg', 'direct'].includes(provider)) return;
     const scope = 'x:' + author;
-    const since = index ? await index.profileCursor(scope, provider) : data.profileSince;
+    const connectedAt = req.session.connectedAt || new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+    const { since, start } = index ? await index.profileCheckpoint(scope, connectedAt) :
+      (data.profileCheckpoint ||= { start: connectedAt });
+    if (index && !data.profileRestored) {
+      rememberPublished(data, await index.recentProfilePosts(scope));
+      data.profileRestored = true;
+    }
+    if (!since && Date.now() - Date.parse(start) < 10_000) {
+      data.sourceSync = { status: 'watching', persistent: Boolean(index) };
+      return;
+    }
     const sweep = data.profileSweep?.since === since ? data.profileSweep : undefined;
     const query = new URLSearchParams({
       max_results: '50', exclude: 'retweets',
       'tweet.fields': 'author_id,conversation_id,created_at,referenced_tweets'
     });
     if (since) query.set('since_id', since);
+    else query.set('start_time', start.replace(/\.\d{3}Z$/, 'Z'));
     if (sweep?.page) query.set('pagination_token', sweep.page);
     const result = await request(req, `/users/${encodeURIComponent(author)}/tweets?${query}`);
     if (!Array.isArray(result?.data) && result?.meta?.result_count !== 0) throw Error('Invalid profile response');
@@ -88,6 +99,7 @@ export function createInbox(request, index) {
     for (const post of result.data || []) {
       if (post.author_id !== author || !isId(post.id)) continue;
       if (post.referenced_tweets?.some(ref => ref.type === 'retweeted')) continue;
+      if (since ? BigInt(post.id) <= BigInt(since) : !(Date.parse(post.created_at) >= Date.parse(start))) continue;
       if (!newest || BigInt(post.id) > BigInt(newest)) newest = post.id;
       const postScope = post.conversation_id !== post.id && isId(post.conversation_id) ? post.conversation_id : undefined;
       if (!postScope && parentId(post)) continue;
@@ -99,17 +111,14 @@ export function createInbox(request, index) {
     const timeline = data.agev0Timeline ||= new Map();
     for (const post of posts) timeline.set(post.id, post);
     for (const id of [...timeline.keys()].sort((a,b) => a.length - b.length || a.localeCompare(b)).slice(0, -50)) timeline.delete(id);
-    if (index) {
-      await index.indexPosts(scope, posts);
-      rememberPublished(data, await index.recentProfilePosts(scope));
-    }
-    // The first scan imports one recent page. Later scans drain all pages before advancing since_id.
-    const page = since && result.meta?.next_token;
+    if (index && posts.length) await index.indexPosts(scope, posts);
+    // Finish the current window before advancing the cursor.
+    const page = result.meta?.next_token;
     if (page) data.profileSweep = { since, page, newest };
     else {
       if (newest && newest !== since) {
-        if (index) await index.advanceProfileCursor(scope, provider, newest);
-        else data.profileSince = newest;
+        if (index) await index.advanceProfileCursor(scope, newest);
+        else data.profileCheckpoint.since = newest;
       }
       data.profileSweep = undefined;
     }
@@ -317,24 +326,6 @@ export function createInbox(request, index) {
     res.json({ follow: thread.follow });
   });
 
-  async function profilePosts(req) {
-    const data = req.inboxState;
-    const sessionPosts = [...data.published.values(), ...[...data.threads.values()].flatMap(thread =>
-      thread.publishedPost ? [thread.publishedPost] : [])];
-    if (data.agev0Timeline) return sessionPosts.concat([...data.agev0Timeline.values()]);
-    if (req.session.provider === 'twitterapi' || (!index && !process.env.AGEV0_XAI_API_KEY?.trim())) return sessionPosts;
-    if (!data.agev0Profile || Date.now() >= data.agev0Profile.expires) {
-      const author = req.session.account.id;
-      const query = 'max_results=50&exclude=retweets,replies&tweet.fields=author_id';
-      const pending = request(req, `/users/${encodeURIComponent(author)}/tweets?${query}`).then(result =>
-        (result.data || []).filter(post => isId(post.id) && post.author_id === author && typeof post.text === 'string')
-          .map(post => ({ id: post.id, text: post.text, url: statusUrl(post.id) }))
-      ).catch(() => []);
-      data.agev0Profile = { pending, expires: Date.now() + 5 * 60_000 };
-    }
-    return sessionPosts.concat(await data.agev0Profile.pending);
-  }
-
   router.post('/threads/:id/draft', async (req, res) => {
     const thread = req.thread;
     const target = thread.messages.find(message => message.id === req.body?.targetId && !message.outgoing);
@@ -347,17 +338,13 @@ export function createInbox(request, index) {
     try {
       const parent = thread.messages.find(message => message.id === target.parentId);
       const post = thread.publishedPost;
-      const profile = (await profilePosts(req)).filter(source => !source.postScope || source.postScope === post.id);
+      const profile = [...(data.agev0Timeline?.values() || []), ...data.published.values()]
+        .filter(source => !source.postScope || source.postScope === post.id);
       const input = { comment: target, parent, post, profile };
       let indexed = [];
       let unavailable = false;
       if (index) {
         const account = 'x:' + req.session.account.id;
-        try {
-          await index.indexPosts(account, [input.post, ...input.profile]);
-        } catch {
-          unavailable = true;
-        }
         try {
           indexed = await index.retrieve(account, input, { keywordOnly: !process.env.AGEV0_XAI_API_KEY?.trim() });
         } catch {

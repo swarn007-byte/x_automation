@@ -60,6 +60,16 @@ const random = () => crypto.randomBytes(32).toString('base64url');
 const save = (req) => new Promise((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
 const regenerate = (req) => new Promise((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
 
+async function saveXConnection(req) {
+  req.session.connectedAt = new Date(Math.floor(Date.now() / 1000) * 1000).toISOString();
+  try {
+    await agev0Index?.profileCheckpoint('x:' + req.session.account.id, req.session.connectedAt);
+  } catch {
+    // Inbox sync can retry the same checkpoint if the database is temporarily unavailable.
+  }
+  await save(req);
+}
+
 async function xRequest(provider, path, token, options = {}) {
   const useTreg = provider === 'treg';
   const xUrl = `https://api.x.com/2${path}`;
@@ -134,7 +144,7 @@ app.post('/api/treg/connect', async (req, res) => {
   await regenerate(req);
   req.session.provider = 'treg';
   req.session.account = { id: data.id, username: data.username };
-  await save(req);
+  await saveXConnection(req);
   res.json({ account: req.session.account });
 });
 
@@ -194,7 +204,7 @@ app.get('/auth/x/callback', async (req, res) => {
     req.session.token = tokens.access_token;
     if (typeof tokens.scope === 'string') req.session.scopes = tokens.scope.trim().split(/\s+/);
     req.session.account = { id: data.id, username: data.username };
-    await save(req);
+    await saveXConnection(req);
     res.redirect('/');
   } catch {
     res.redirect('/?auth=failed');

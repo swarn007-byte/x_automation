@@ -198,6 +198,7 @@ export function createInbox(api) {
       const sourceStatus = sync?.status === 'failed' ? 'Agev0 source sync couldn’t finish' +
         (sync.code ? ' (HTTP ' + sync.code + ')' : '') + '.'
         : sync?.status === 'scanning' ? 'Agev0 is catching up on X sources.'
+        : sync?.status === 'watching' ? 'Agev0 is watching for new X posts and replies.'
         : sync ? (sync.persistent ? 'Agev0 X sources synced.' : 'Agev0 X sources synced for this session.') : '';
       summary.textContent = [inboxStatus, sourceStatus].filter(Boolean).join(' · ');
       const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));

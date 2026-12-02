@@ -33,6 +33,11 @@ const schema = `
     since_id numeric(20,0) NOT NULL,
     PRIMARY KEY (account_id, provider)
   );
+  CREATE TABLE IF NOT EXISTS agev0_profile_checkpoints (
+    account_id text PRIMARY KEY,
+    started_at timestamptz NOT NULL,
+    since_id numeric(20,0)
+  );
 `;
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -85,20 +90,15 @@ export function createAgev0Index(connectionString, embeddingUrl) {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [account]);
-      const changed = new Set();
+      const inserted = new Set();
       for (const source of records) {
         const result = await client.query(`
           INSERT INTO agev0_sources (account_id,id,kind,label,link,post_scope,revision,created_at)
           VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()))
-          ON CONFLICT (account_id,id) DO UPDATE SET revision = EXCLUDED.revision, label = EXCLUDED.label,
-            link = EXCLUDED.link, post_scope = EXCLUDED.post_scope
-          WHERE agev0_sources.revision <> EXCLUDED.revision
+          ON CONFLICT (account_id,id) DO NOTHING
         `, [account, source.id, source.kind, source.label, source.url || null, source.postScope || null,
           source.revision, source.date || null]);
-        if (result.rowCount) {
-          changed.add(source.id);
-          await client.query('DELETE FROM agev0_chunks WHERE account_id = $1 AND source_id = $2', [account, source.id]);
-        }
+        if (result.rowCount) inserted.add(source.id);
       }
       if (records.some(record => record.kind === 'document')) {
         const { rows: [{ count }] } = await client.query(
@@ -106,9 +106,8 @@ export function createAgev0Index(connectionString, embeddingUrl) {
         if (count > 25) throw Object.assign(Error('Keep up to 25 documents in this source library.'), { status: 422 });
       }
       for (const [i, chunk] of chunks.entries()) {
-        if (!changed.has(chunk.source.id)) {
-          // Enable a vector for an existing chunk after the embedding service becomes available.
-          if (vectors[i]) await client.query(`
+        if (!inserted.has(chunk.source.id)) {
+          if (chunk.source.kind === 'document' && vectors[i]) await client.query(`
             UPDATE agev0_chunks SET embedding = $4::vector
             WHERE account_id=$1 AND source_id=$2 AND position=$3 AND embedding IS NULL`,
           [account, chunk.source.id, chunk.position, vectors[i]]);
@@ -166,27 +165,31 @@ export function createAgev0Index(connectionString, embeddingUrl) {
       }
       if (!unique.size) return;
       const existing = await pool.query(`
-        SELECT s.id, s.revision, c.embedding IS NOT NULL AS embedded
-        FROM agev0_sources s JOIN agev0_chunks c ON c.account_id=s.account_id AND c.source_id=s.id
-        WHERE s.account_id=$1 AND s.id=ANY($2)`, [account, [...unique.keys()]]);
-      for (const item of existing.rows) {
-        if (unique.get(item.id).revision === item.revision && (!embeddingUrl || item.embedded)) unique.delete(item.id);
-      }
+        SELECT id FROM agev0_sources WHERE account_id=$1 AND id=ANY($2)`, [account, [...unique.keys()]]);
+      for (const { id } of existing.rows) unique.delete(id);
       await write(account, [...unique.values()]);
     },
-    async profileCursor(account, provider) {
+    async profileCheckpoint(account, connectedAt) {
       await initialize();
-      const { rows } = await pool.query(
-        'SELECT since_id::text FROM agev0_profile_cursors WHERE account_id=$1 AND provider=$2', [account, provider]);
-      return rows[0]?.since_id;
+      const read = () => pool.query(
+        'SELECT started_at, since_id::text FROM agev0_profile_checkpoints WHERE account_id=$1', [account]);
+      let { rows } = await read();
+      if (!rows.length) {
+        await pool.query(`
+          INSERT INTO agev0_profile_checkpoints (account_id,started_at,since_id)
+          SELECT $1,$2,max(since_id) FROM agev0_profile_cursors WHERE account_id=$1
+          ON CONFLICT (account_id) DO NOTHING
+        `, [account, connectedAt]);
+        ({ rows } = await read());
+      }
+      return { start: rows[0].started_at.toISOString(), since: rows[0].since_id || undefined };
     },
-    async advanceProfileCursor(account, provider, id) {
+    async advanceProfileCursor(account, id) {
       await initialize();
       await pool.query(`
-        INSERT INTO agev0_profile_cursors (account_id,provider,since_id) VALUES ($1,$2,$3)
-        ON CONFLICT (account_id,provider) DO UPDATE
-        SET since_id=GREATEST(agev0_profile_cursors.since_id,EXCLUDED.since_id)
-      `, [account, provider, id]);
+        UPDATE agev0_profile_checkpoints SET since_id=GREATEST(since_id,$2::numeric)
+        WHERE account_id=$1
+      `, [account, id]);
     },
     async recentProfilePosts(account) {
       await initialize();
