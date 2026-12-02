@@ -71,7 +71,7 @@ function renderProviders() {
 }
 
 function renderAccount() {
-  inbox.setAccount(account, provider === 'twitterapi');
+  inbox.setAccount(account, provider);
   publisher.setAccount(account, provider);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);

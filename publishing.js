@@ -85,7 +85,7 @@ export function createPublishing({ xRequest, twitter, inbox }) {
         return res.status(422).json({ error: 'The provider did not confirm publication. Check your X profile before retrying.' });
       }
       const url = `https://x.com/i/status/${id}`;
-      inbox.registerPost(req, { id, text, url });
+      await inbox.registerPost(req, { id, text, url });
       res.status(201).json({ id, url });
     } catch (error) {
       if (publishing && (!error.status || error.status >= 500)) {

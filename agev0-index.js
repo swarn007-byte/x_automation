@@ -38,7 +38,34 @@ const schema = `
     started_at timestamptz NOT NULL,
     since_id numeric(20,0)
   );
+  CREATE TABLE IF NOT EXISTS agev0_public_inbox (
+    account_id text NOT NULL,
+    thread_id text NOT NULL,
+    updated_at timestamptz NOT NULL,
+    thread jsonb NOT NULL,
+    PRIMARY KEY (account_id, thread_id)
+  );
+  CREATE INDEX IF NOT EXISTS agev0_public_inbox_recent_idx ON agev0_public_inbox(account_id, updated_at DESC);
 `;
+
+function compareMessages(a, b) {
+  return a.date.localeCompare(b.date) || a.id.length - b.id.length || a.id.localeCompare(b.id);
+}
+
+function mergePublicThread(previous, current) {
+  const items = new Map((previous?.messages || []).map(message => [message.id, message]));
+  for (const message of current.messages) items.set(message.id, { ...items.get(message.id), ...message });
+  const messages = [...items.values()].sort(compareMessages);
+  const inbound = messages.filter(message => !message.outgoing);
+  const target = inbound.at(-1);
+  const readThrough = [previous?.readThrough, current.readThrough].filter(Boolean).sort(compareMessages).at(-1);
+  return {
+    ...previous, ...current, messages, readThrough,
+    targetId: target?.id, targetDate: target?.date,
+    unread: inbound.filter(message => !readThrough || compareMessages(message, readThrough) > 0).length,
+    updated: [previous?.updated, current.updated].filter(Boolean).sort().at(-1)
+  };
+}
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const queryColumns = `s.id, s.kind, s.label, s.link AS url, s.post_scope AS "postScope",
@@ -129,6 +156,39 @@ export function createAgev0Index(connectionString, embeddingUrl) {
   }
 
   return {
+    async loadPublicInbox(account) {
+      await initialize();
+      const { rows } = await pool.query(`
+        SELECT thread FROM agev0_public_inbox WHERE account_id=$1
+        ORDER BY updated_at DESC,thread_id LIMIT 75
+      `, [account]);
+      return rows.map(row => row.thread);
+    },
+    async savePublicInbox(account, threads) {
+      await initialize();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['inbox:' + account]);
+        const { rows } = await client.query(`
+          SELECT thread_id,thread FROM agev0_public_inbox WHERE account_id=$1 AND thread_id=ANY($2)
+        `, [account, threads.map(thread => thread.id)]);
+        const previous = new Map(rows.map(row => [row.thread_id, row.thread]));
+        for (const thread of threads) {
+          const merged = mergePublicThread(previous.get(thread.id), thread);
+          await client.query(`
+            INSERT INTO agev0_public_inbox(account_id,thread_id,updated_at,thread) VALUES ($1,$2,$3,$4)
+            ON CONFLICT (account_id,thread_id) DO UPDATE SET updated_at=EXCLUDED.updated_at,thread=EXCLUDED.thread
+          `, [account, merged.id, merged.updated, merged]);
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async listDocuments(account) {
       await initialize();
       const { rows } = await pool.query(`

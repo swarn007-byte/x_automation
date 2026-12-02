@@ -32,12 +32,48 @@ export function createInbox(request, index) {
   function state(req) {
     if (!sessions.has(req.sessionID)) sessions.set(req.sessionID, {
       tracked: new Map(), published: new Map(), threads: new Map(), seen: new Set(), drafts: new Map(),
-      dms: false, lastSync: 0
+      inboxChanges: new Map(), dms: false, lastSync: 0
     });
     const value = sessions.get(req.sessionID);
     value.touched = Date.now();
     return value;
   }
+
+  function queuePublicThread(data, thread) {
+    if (index && thread.kind === 'public') data.inboxChanges.set(thread.id, { thread });
+  }
+
+  async function saveInbox(req, data) {
+    if (!index || !data.inboxChanges.size) return;
+    const changes = [...data.inboxChanges];
+    try {
+      await index.savePublicInbox('x:' + req.session.account.id, changes.map(([, { thread }]) => thread));
+      for (const [id, change] of changes) if (data.inboxChanges.get(id) === change) data.inboxChanges.delete(id);
+      data.storageError = false;
+    } catch {
+      data.storageError = true;
+    }
+  }
+
+  router.use(async (req, res, next) => {
+    const data = state(req);
+    if (index) {
+      data.restored ||= index.loadPublicInbox('x:' + req.session.account.id).then(threads => {
+        for (const thread of threads) {
+          if (!data.threads.has(thread.id)) {
+            data.threads.set(thread.id, thread);
+            if (thread.tracked && index) data.tracked.set(thread.tracked.id, thread.tracked);
+          }
+        }
+        data.storageError = false;
+      }).catch(() => {
+        data.restored = undefined;
+        data.storageError = true;
+      });
+      await data.restored;
+    }
+    next();
+  });
 
   function add(data, { id, kind, authorId, handle, seed, messageId, publishedPost, ...message }) {
     if (!isId(messageId) || data.seen.has(messageId) ||
@@ -60,6 +96,7 @@ export function createInbox(request, index) {
       thread.targetDate = message.date;
     }
     if (!thread.updated || message.date > thread.updated) thread.updated = message.date;
+    queuePublicThread(data, thread);
   }
 
   function rememberPublished(data, posts) {
@@ -239,16 +276,22 @@ export function createInbox(request, index) {
         data.sourceSync = { status: 'failed', ...(error.upstreamStatus && { code: error.upstreamStatus }) };
       });
       data.sync = Promise.allSettled([profile.then(() => publicReplies(req, data)), directMessages(req, data)]).then(results => {
+        const status = result => result.status === 'rejected' ? result.reason.upstreamStatus || result.reason.status || 502 : undefined;
+        data.publicError = status(results[0]);
+        data.dmError = status(results[1]);
         data.issues = results.flatMap((result, i) => result.status === 'fulfilled' ? [] :
           [`${i ? 'DM inbox' : 'Public replies'}: ${result.reason.status < 500 ? result.reason.message : 'Provider request failed.'}`]);
       }).finally(() => { data.sync = null; });
     }
     if (data.sync) await data.sync;
     const threads = [...data.threads.values()];
-    const postsWithReplies = new Set(threads.map(thread => thread.publishedPost?.id));
-    const waiting = [...data.published.values()].filter(post => !postsWithReplies.has(post.id));
+    await saveInbox(req, data);
+    const visiblePosts = new Set(threads.map(thread => thread.publishedPost?.id));
+    const waiting = [...data.published.values()].filter(post => !visiblePosts.has(post.id));
     res.json({ threads: threads.sort((a, b) => b.updated.localeCompare(a.updated)), waiting,
-      tracked: data.tracked.size, dms: data.dms, issues: data.issues || [], sourceSync: data.sourceSync });
+      tracked: data.tracked.size, dms: data.dms, issues: data.issues || [], sourceSync: data.sourceSync,
+      publicError: data.publicError, dmError: data.dmError,
+      storage: data.storageError ? 'unavailable' : index ? 'persistent' : 'session' });
   });
 
   router.post('/track', async (req, res) => {
@@ -274,11 +317,15 @@ export function createInbox(request, index) {
       outgoing: true, url: statusUrl(id)
     };
     const threadId = 'post-' + id;
-    data.tracked.set(id, { id, authorId: parent.author_id, handle, threadId, conversationId, seed });
-    data.threads.set(threadId, {
+    const tracked = { id, authorId: parent.author_id, handle, threadId, conversationId, seed };
+    data.tracked.set(id, tracked);
+    const thread = {
       id: threadId, kind: 'public', authorId: parent.author_id, handle,
-      messages: [seed], unread: 0, updated: seed.date
-    });
+      messages: [seed], unread: 0, updated: seed.date, tracked
+    };
+    data.threads.set(threadId, thread);
+    queuePublicThread(data, thread);
+    await saveInbox(req, data);
     data.lastSync = 0;
     data.publicSearches = new Map();
     res.status(201).json({ tracked: data.tracked.size });
@@ -297,7 +344,8 @@ export function createInbox(request, index) {
     data.lastSync = 0;
     if (!data.dms) {
       for (const [id, thread] of data.threads) if (thread.kind === 'dm') data.threads.delete(id);
-      data.issues = [];
+      data.dmError = undefined;
+      data.issues = (data.issues || []).filter(issue => !issue.startsWith('DM inbox:'));
     }
     res.json({ enabled: data.dms });
   });
@@ -311,8 +359,14 @@ export function createInbox(request, index) {
     next();
   });
 
-  router.post('/threads/:id/read', (req, res) => {
-    if (req.body?.targetId === req.thread.targetId) req.thread.unread = 0;
+  router.post('/threads/:id/read', async (req, res) => {
+    const { thread, inboxState } = req;
+    if (thread.targetId && req.body?.targetId === thread.targetId) {
+      thread.unread = 0;
+      thread.readThrough = { id: thread.targetId, date: thread.targetDate };
+      queuePublicThread(inboxState, thread);
+      await saveInbox(req, inboxState);
+    }
     res.sendStatus(204);
   });
 
@@ -323,6 +377,8 @@ export function createInbox(request, index) {
       target_user_id: thread.authorId
     }));
     thread.follow = result.data?.following ? 'Following' : result.data?.pending_follow ? 'Requested' : null;
+    queuePublicThread(req.inboxState, thread);
+    await saveInbox(req, req.inboxState);
     res.json({ follow: thread.follow });
   });
 
@@ -403,9 +459,12 @@ export function createInbox(request, index) {
         const tracked = [...data.tracked.values()].find(entry => entry.threadId === thread.id);
         if (tracked && data.tracked.get(tracked.id) === tracked) {
           data.tracked.delete(tracked.id);
-          data.tracked.set(id, { ...tracked, id });
+          thread.tracked = { ...tracked, id };
+          data.tracked.set(id, thread.tracked);
         }
       }
+      queuePublicThread(data, thread);
+      await saveInbox(req, data);
       res.status(201).json({ thread });
     } finally {
       if (draft) draft.sending = false;
@@ -414,9 +473,18 @@ export function createInbox(request, index) {
 
   return {
     router,
-    registerPost(req, post) {
+    async registerPost(req, post) {
       const data = state(req);
-      rememberPublished(data, [{ ...post, outgoing: true, date: new Date().toISOString() }]);
+      const now = new Date().toISOString();
+      const publishedPost = { ...post, outgoing: true, date: now };
+      rememberPublished(data, [publishedPost]);
+      if (index) {
+        const id = 'public-' + post.id;
+        const thread = data.threads.get(id) || { id, kind: 'public', messages: [publishedPost], publishedPost, unread: 0, updated: now };
+        data.threads.set(id, thread);
+        queuePublicThread(data, thread);
+        await saveInbox(req, data);
+      }
       data.lastSync = 0;
     },
     clear: id => sessions.delete(id)

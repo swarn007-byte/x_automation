@@ -24,8 +24,8 @@ export function createInbox(api) {
   const follow = get('#chat-follow');
   const feedback = get('#chat-status');
   const assistant = get('#chat-agev0');
-  let currentAccount, active, timer, pending, toastId, publicOnly, replyTo;
-  let draftWork;
+  let currentAccount, active, timer, pending, toastId, publicOnly, replyTo, provider, publicError;
+  let draftWork, hydrated = false;
   let rows = [], notified = new Set(), enabled = false, generation = 0;
 
   const name = entry => entry.handle ? '@' + entry.handle : 'X user ' + entry.authorId;
@@ -110,6 +110,17 @@ export function createInbox(api) {
       return item;
     }));
     const thread = current();
+    const blockedByBilling = publicError === 402;
+    const empty = get('#chat-empty');
+    empty.querySelector('h3').textContent = rows.length ? 'No conversation selected'
+      : blockedByBilling ? 'Public reply sync blocked by billing'
+      : publicError ? 'Couldn’t load public replies' : 'No conversations yet';
+    empty.querySelector('p').textContent = rows.length ? 'Choose a conversation to see its replies.'
+      : blockedByBilling && provider === 'treg' ? 'Check credits in the Treg workspace for @' + currentAccount?.username + '.'
+      : blockedByBilling ? 'Check the credits for your connected X app.'
+      : publicError ? 'Check the provider error shown in the Inbox sidebar.'
+      : 'Posts and replies will appear here as they sync.';
+    get('#inbox-help').hidden = rows.length > 0 || !blockedByBilling || provider !== 'treg';
     chat.hidden = !thread;
     get('#chat-empty').hidden = Boolean(thread);
     if (!thread) return;
@@ -174,45 +185,70 @@ export function createInbox(api) {
     if (atBottom) messages.scrollTop = messages.scrollHeight;
   }
 
+  function showInboxData(data) {
+    const waiting = data.waiting.map(post => ({
+      id: 'waiting-' + post.id, kind: 'public', waiting: true,
+      messages: [post], unread: 0, updated: post.date
+    }));
+    const selectedPost = current()?.waiting ? current().messages[0].id : null;
+    rows = [...data.threads, ...waiting].sort((a, b) => b.updated.localeCompare(a.updated));
+    if (selectedPost && !current()) {
+      active = rows.find(thread => thread.publishedPost?.id === selectedPost)?.id;
+    }
+    enabled = data.dms;
+    dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
+    publicError = data.publicError;
+    const issues = data.issues.map(issue => {
+      if (issue.startsWith('Public replies:') && publicError === 402 && provider === 'treg') {
+        return 'Public replies (HTTP 402): Check credits in your Treg workspace.';
+      }
+      if (issue.startsWith('DM inbox:') && data.dmError === 403) {
+        return 'DMs (HTTP 403): Grant direct-message access in the connected provider, or pause the DM inbox.';
+      }
+      return issue;
+    });
+    const inboxStatus = issues.join(' · ') || 'Listening for replies to @' + currentAccount.username +
+      (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
+    const sync = data.sourceSync;
+    const sourceStatus = sync?.status === 'failed' ? 'Agev0 source sync couldn’t finish' +
+      (sync.code ? ' (HTTP ' + sync.code + ')' : '') + '.'
+      : sync?.status === 'scanning' ? 'Agev0 is catching up on X sources.'
+      : sync?.status === 'watching' ? 'Agev0 is watching for new X posts and replies.'
+      : sync ? (sync.persistent ? 'Agev0 X sources synced.' : 'Agev0 X sources synced for this session.') : '';
+    const storage = data.storage === 'session' ? 'Inbox history is session-only. Set AGEV0_DATABASE_URL to keep public chats.'
+      : data.storage === 'unavailable' ? 'Saved Inbox history is temporarily unavailable.' : '';
+    summary.replaceChildren(...[inboxStatus, sourceStatus, storage].filter(Boolean).map(text => make('span', text)));
+    const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));
+    for (const thread of newItems) notified.add(thread.targetId);
+    if (newItems.length) {
+      const latest = newItems[0];
+      toastId = latest.id;
+      const sender = latest.messages.find(message => message.id === latest.targetId) || latest;
+      toastOpen.textContent = name(sender) + (latest.kind === 'dm' ? ' sent you a DM'
+        : latest.publishedPost ? ' replied to your post' : ' replied to your comment');
+      if (newItems.length > 1) toastOpen.textContent += ' · +' + (newItems.length - 1);
+      toast.hidden = false;
+    }
+    render();
+  }
+
   async function refresh(live = true) {
     const version = generation;
     if (!currentAccount || pending === version) return;
     pending = version;
     try {
+      if (live && !hydrated) {
+        const saved = await api('/api/inbox').catch(() => null);
+        if (version !== generation) return;
+        if (saved) {
+          hydrated = true;
+          showInboxData(saved);
+        }
+      }
       const data = await api('/api/inbox' + (live ? '?refresh=1' : ''));
       if (version !== generation) return;
-      const waiting = data.waiting.map(post => ({
-        id: 'waiting-' + post.id, kind: 'public', waiting: true,
-        messages: [post], unread: 0, updated: post.date
-      }));
-      const selectedPost = current()?.waiting ? current().messages[0].id : null;
-      rows = [...data.threads, ...waiting].sort((a, b) => b.updated.localeCompare(a.updated));
-      if (selectedPost && !current()) {
-        active = rows.find(thread => thread.publishedPost?.id === selectedPost)?.id;
-      }
-      enabled = data.dms;
-      dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
-      const inboxStatus = data.issues.join(' · ') || 'Listening for replies to @' + currentAccount.username +
-        (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
-      const sync = data.sourceSync;
-      const sourceStatus = sync?.status === 'failed' ? 'Agev0 source sync couldn’t finish' +
-        (sync.code ? ' (HTTP ' + sync.code + ')' : '') + '.'
-        : sync?.status === 'scanning' ? 'Agev0 is catching up on X sources.'
-        : sync?.status === 'watching' ? 'Agev0 is watching for new X posts and replies.'
-        : sync ? (sync.persistent ? 'Agev0 X sources synced.' : 'Agev0 X sources synced for this session.') : '';
-      summary.textContent = [inboxStatus, sourceStatus].filter(Boolean).join(' · ');
-      const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));
-      for (const thread of newItems) notified.add(thread.targetId);
-      if (newItems.length) {
-        const latest = newItems[0];
-        toastId = latest.id;
-        const sender = latest.messages.find(message => message.id === latest.targetId) || latest;
-        toastOpen.textContent = name(sender) + (latest.kind === 'dm' ? ' sent you a DM'
-          : latest.publishedPost ? ' replied to your post' : ' replied to your comment');
-        if (newItems.length > 1) toastOpen.textContent += ' · +' + (newItems.length - 1);
-        toast.hidden = false;
-      }
-      render();
+      hydrated = true;
+      showInboxData(data);
     } catch (error) {
       if (version === generation) summary.textContent = error.message;
     } finally {
@@ -318,10 +354,13 @@ export function createInbox(api) {
       show(true);
       return refresh();
     },
-    setAccount(account, onlyPublic) {
-      if (account === currentAccount && onlyPublic === publicOnly) return;
+    setAccount(account, nextProvider) {
+      if (account === currentAccount && nextProvider === provider) return;
       currentAccount = account;
-      publicOnly = onlyPublic;
+      provider = nextProvider;
+      publicOnly = provider === 'twitterapi';
+      publicError = undefined;
+      hydrated = false;
       dm.hidden = publicOnly;
       get('#inbox-description').textContent = publicOnly ? 'Public replies on X.' : 'Public replies and direct messages on X.';
       generation++;
