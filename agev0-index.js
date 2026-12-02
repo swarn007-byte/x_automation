@@ -27,6 +27,12 @@ const schema = `
     FOREIGN KEY (account_id, source_id) REFERENCES agev0_sources ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS agev0_terms_idx ON agev0_chunks USING gin (terms);
+  CREATE TABLE IF NOT EXISTS agev0_profile_cursors (
+    account_id text NOT NULL,
+    provider text NOT NULL,
+    since_id numeric(20,0) NOT NULL,
+    PRIMARY KEY (account_id, provider)
+  );
 `;
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -82,11 +88,13 @@ export function createAgev0Index(connectionString, embeddingUrl) {
       const changed = new Set();
       for (const source of records) {
         const result = await client.query(`
-          INSERT INTO agev0_sources (account_id,id,kind,label,link,post_scope,revision)
-          VALUES ($1,$2,$3,$4,$5,$6,$7)
-          ON CONFLICT (account_id,id) DO UPDATE SET revision = EXCLUDED.revision, label = EXCLUDED.label, link = EXCLUDED.link
+          INSERT INTO agev0_sources (account_id,id,kind,label,link,post_scope,revision,created_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()))
+          ON CONFLICT (account_id,id) DO UPDATE SET revision = EXCLUDED.revision, label = EXCLUDED.label,
+            link = EXCLUDED.link, post_scope = EXCLUDED.post_scope
           WHERE agev0_sources.revision <> EXCLUDED.revision
-        `, [account, source.id, source.kind, source.label, source.url || null, source.postScope || null, source.revision]);
+        `, [account, source.id, source.kind, source.label, source.url || null, source.postScope || null,
+          source.revision, source.date || null]);
         if (result.rowCount) {
           changed.add(source.id);
           await client.query('DELETE FROM agev0_chunks WHERE account_id = $1 AND source_id = $2', [account, source.id]);
@@ -150,7 +158,9 @@ export function createAgev0Index(connectionString, embeddingUrl) {
         if (!/^\d{1,20}$/.test(post.id) || !post.text?.trim()) continue;
         const id = 'post-' + post.id;
         if (!unique.has(id)) unique.set(id, {
-          id, revision: digest(post.text), kind: 'post', label: 'X profile post',
+          id, revision: digest(post.postScope ? post.postScope + ':' + post.text : post.text),
+          kind: 'post', label: post.postScope ? 'X profile reply' : 'X profile post',
+          postScope: post.postScope, date: Number.isFinite(Date.parse(post.date)) ? new Date(post.date).toISOString() : null,
           url: 'https://x.com/i/status/' + post.id, chunks: [{ excerpt: post.text.slice(0, 1250) }]
         });
       }
@@ -163,6 +173,30 @@ export function createAgev0Index(connectionString, embeddingUrl) {
         if (unique.get(item.id).revision === item.revision && (!embeddingUrl || item.embedded)) unique.delete(item.id);
       }
       await write(account, [...unique.values()]);
+    },
+    async profileCursor(account, provider) {
+      await initialize();
+      const { rows } = await pool.query(
+        'SELECT since_id::text FROM agev0_profile_cursors WHERE account_id=$1 AND provider=$2', [account, provider]);
+      return rows[0]?.since_id;
+    },
+    async advanceProfileCursor(account, provider, id) {
+      await initialize();
+      await pool.query(`
+        INSERT INTO agev0_profile_cursors (account_id,provider,since_id) VALUES ($1,$2,$3)
+        ON CONFLICT (account_id,provider) DO UPDATE
+        SET since_id=GREATEST(agev0_profile_cursors.since_id,EXCLUDED.since_id)
+      `, [account, provider, id]);
+    },
+    async recentProfilePosts(account) {
+      await initialize();
+      const { rows } = await pool.query(`
+        SELECT substring(s.id FROM 6) AS id, c.excerpt AS text, s.link AS url, s.created_at AS date
+        FROM agev0_sources s JOIN agev0_chunks c ON c.account_id=s.account_id AND c.source_id=s.id
+        WHERE s.account_id=$1 AND s.kind='post' AND s.post_scope IS NULL
+        ORDER BY length(s.id) DESC,s.id DESC LIMIT 10
+      `, [account]);
+      return rows.map(row => ({ ...row, date: row.date.toISOString(), outgoing: true }));
     },
     async retrieve(account, { comment, parent, post }, { keywordOnly = false } = {}) {
       await initialize();
@@ -196,7 +230,7 @@ export function createAgev0Index(connectionString, embeddingUrl) {
       return [...fused.values()].filter(source => {
         const terms = new Set(searchTerms(source.excerpt));
         const overlap = core.filter(term => terms.has(term)).length;
-        if (source.kind === 'post' && source.id !== 'post-' + post.id &&
+        if (source.kind === 'post' && !source.postScope && source.id !== 'post-' + post.id &&
             [...topic].filter(term => terms.has(term)).length < Math.min(topic.size, 2)) return false;
         const contextMatch = core.length <= 4 && overlap > 0 &&
           context.some(term => !core.includes(term) && terms.has(term));

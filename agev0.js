@@ -26,7 +26,8 @@ export function retrieveSources({ comment, parent, post, profile }) {
     seen.add(source.id);
     const related = words(source.text);
     // Prefer sources from the same event, even when a different post has a closer keyword match.
-    if (source.id !== post.id && overlap(topic, related) < Math.min(2, Math.max(1, topic.size))) return [];
+    if (source.id !== post.id && source.postScope !== post.id &&
+        overlap(topic, related) < Math.min(2, Math.max(1, topic.size))) return [];
     return source.text.split(/\n+|(?<=[.!?])\s+/u).flatMap(part => {
       const excerpt = part.trim().slice(0, 420);
       const evidence = words(excerpt);

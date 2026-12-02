@@ -192,7 +192,14 @@ export function createInbox(api) {
       }
       enabled = data.dms;
       dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
-      summary.textContent = data.issues.join(' · ') || 'Listening for replies to @' + currentAccount.username + (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
+      const inboxStatus = data.issues.join(' · ') || 'Listening for replies to @' + currentAccount.username +
+        (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
+      const sync = data.sourceSync;
+      const sourceStatus = sync?.status === 'failed' ? 'Agev0 source sync couldn’t finish' +
+        (sync.code ? ' (HTTP ' + sync.code + ')' : '') + '.'
+        : sync?.status === 'scanning' ? 'Agev0 is catching up on X sources.'
+        : sync ? (sync.persistent ? 'Agev0 X sources synced.' : 'Agev0 X sources synced for this session.') : '';
+      summary.textContent = [inboxStatus, sourceStatus].filter(Boolean).join(' · ');
       const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));
       for (const thread of newItems) notified.add(thread.targetId);
       if (newItems.length) {

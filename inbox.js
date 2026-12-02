@@ -62,6 +62,60 @@ export function createInbox(request, index) {
     if (!thread.updated || message.date > thread.updated) thread.updated = message.date;
   }
 
+  function rememberPublished(data, posts) {
+    for (const post of posts) data.published.set(post.id, post);
+    if (data.published.size <= 10) return;
+    const sorted = [...data.published.keys()].sort((a,b) => a.length - b.length || a.localeCompare(b));
+    for (const id of sorted.slice(0, -10)) data.published.delete(id);
+  }
+
+  async function syncProfile(req, data) {
+    const { provider, account: { id: author } } = req.session;
+    if (!['treg', 'direct'].includes(provider)) return;
+    const scope = 'x:' + author;
+    const since = index ? await index.profileCursor(scope, provider) : data.profileSince;
+    const sweep = data.profileSweep?.since === since ? data.profileSweep : undefined;
+    const query = new URLSearchParams({
+      max_results: '50', exclude: 'retweets',
+      'tweet.fields': 'author_id,conversation_id,created_at,referenced_tweets'
+    });
+    if (since) query.set('since_id', since);
+    if (sweep?.page) query.set('pagination_token', sweep.page);
+    const result = await request(req, `/users/${encodeURIComponent(author)}/tweets?${query}`);
+    if (!Array.isArray(result?.data) && result?.meta?.result_count !== 0) throw Error('Invalid profile response');
+    const posts = [];
+    let newest = sweep?.newest || since;
+    for (const post of result.data || []) {
+      if (post.author_id !== author || !isId(post.id)) continue;
+      if (post.referenced_tweets?.some(ref => ref.type === 'retweeted')) continue;
+      if (!newest || BigInt(post.id) > BigInt(newest)) newest = post.id;
+      const postScope = post.conversation_id !== post.id && isId(post.conversation_id) ? post.conversation_id : undefined;
+      if (!postScope && parentId(post)) continue;
+      if (typeof post.text !== 'string' || !post.text.trim()) continue;
+      posts.push({ id: post.id, text: post.text, url: statusUrl(post.id), postScope,
+        date: post.created_at || new Date().toISOString(), outgoing: true });
+    }
+    rememberPublished(data, posts.filter(post => !post.postScope));
+    const timeline = data.agev0Timeline ||= new Map();
+    for (const post of posts) timeline.set(post.id, post);
+    for (const id of [...timeline.keys()].sort((a,b) => a.length - b.length || a.localeCompare(b)).slice(0, -50)) timeline.delete(id);
+    if (index) {
+      await index.indexPosts(scope, posts);
+      rememberPublished(data, await index.recentProfilePosts(scope));
+    }
+    // The first scan imports one recent page. Later scans drain all pages before advancing since_id.
+    const page = since && result.meta?.next_token;
+    if (page) data.profileSweep = { since, page, newest };
+    else {
+      if (newest && newest !== since) {
+        if (index) await index.advanceProfileCursor(scope, provider, newest);
+        else data.profileSince = newest;
+      }
+      data.profileSweep = undefined;
+    }
+    data.sourceSync = { status: page ? 'scanning' : 'ready', persistent: Boolean(index), checkedAt: new Date().toISOString() };
+  }
+
   async function publicReplies(req, data) {
     const trackedSnapshot = new Map(data.tracked);
     const published = new Map(data.published);
@@ -172,7 +226,10 @@ export function createInbox(request, index) {
     const data = state(req);
     if (req.query.refresh === '1' && !data.sync && Date.now() - data.lastSync >= 55_000) {
       data.lastSync = Date.now();
-      data.sync = Promise.allSettled([publicReplies(req, data), directMessages(req, data)]).then(results => {
+      const profile = syncProfile(req, data).catch(error => {
+        data.sourceSync = { status: 'failed', ...(error.upstreamStatus && { code: error.upstreamStatus }) };
+      });
+      data.sync = Promise.allSettled([profile.then(() => publicReplies(req, data)), directMessages(req, data)]).then(results => {
         data.issues = results.flatMap((result, i) => result.status === 'fulfilled' ? [] :
           [`${i ? 'DM inbox' : 'Public replies'}: ${result.reason.status < 500 ? result.reason.message : 'Provider request failed.'}`]);
       }).finally(() => { data.sync = null; });
@@ -182,7 +239,7 @@ export function createInbox(request, index) {
     const postsWithReplies = new Set(threads.map(thread => thread.publishedPost?.id));
     const waiting = [...data.published.values()].filter(post => !postsWithReplies.has(post.id));
     res.json({ threads: threads.sort((a, b) => b.updated.localeCompare(a.updated)), waiting,
-      tracked: data.tracked.size, dms: data.dms, issues: data.issues || [] });
+      tracked: data.tracked.size, dms: data.dms, issues: data.issues || [], sourceSync: data.sourceSync });
   });
 
   router.post('/track', async (req, res) => {
@@ -264,6 +321,7 @@ export function createInbox(request, index) {
     const data = req.inboxState;
     const sessionPosts = [...data.published.values(), ...[...data.threads.values()].flatMap(thread =>
       thread.publishedPost ? [thread.publishedPost] : [])];
+    if (data.agev0Timeline) return sessionPosts.concat([...data.agev0Timeline.values()]);
     if (req.session.provider === 'twitterapi' || (!index && !process.env.AGEV0_XAI_API_KEY?.trim())) return sessionPosts;
     if (!data.agev0Profile || Date.now() >= data.agev0Profile.expires) {
       const author = req.session.account.id;
@@ -288,7 +346,9 @@ export function createInbox(request, index) {
     data.drafting = true;
     try {
       const parent = thread.messages.find(message => message.id === target.parentId);
-      const input = { comment: target, parent, post: thread.publishedPost, profile: await profilePosts(req) };
+      const post = thread.publishedPost;
+      const profile = (await profilePosts(req)).filter(source => !source.postScope || source.postScope === post.id);
+      const input = { comment: target, parent, post, profile };
       let indexed = [];
       let unavailable = false;
       if (index) {
@@ -369,8 +429,7 @@ export function createInbox(request, index) {
     router,
     registerPost(req, post) {
       const data = state(req);
-      if (data.published.size >= 10) data.published.delete(data.published.keys().next().value);
-      data.published.set(post.id, { ...post, outgoing: true, date: new Date().toISOString() });
+      rememberPublished(data, [{ ...post, outgoing: true, date: new Date().toISOString() }]);
       data.lastSync = 0;
     },
     clear: id => sessions.delete(id)
