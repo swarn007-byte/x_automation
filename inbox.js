@@ -9,7 +9,7 @@ const requestBody = body => ({
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
 });
 
-function commentId(value) {
+function statusId(value) {
   if (isId(value)) return value;
   if (typeof value !== 'string') return;
   try {
@@ -302,17 +302,46 @@ export function createInbox(request, index) {
   });
 
   router.post('/track', async (req, res) => {
-    const id = commentId(req.body?.comment);
-    if (!id) return res.status(400).json({ error: 'Paste a valid X comment link or post ID.' });
+    const id = statusId(req.body?.comment);
+    if (!id) return res.status(400).json({ error: 'Paste a valid X post or reply link.' });
     const data = state(req);
-    if (data.tracked.has(id)) return res.status(200).json({ tracked: data.tracked.size });
-    if (data.tracked.size >= 30) return res.status(400).json({ error: 'This local session can track up to 30 comments.' });
+    const rootThreadId = 'public-' + id;
+    const existing = data.threads.get(rootThreadId);
+    if (existing?.publishedPost) return res.json({ threadId: existing.id, tracked: data.tracked.size });
+    if (data.tracked.has(id)) return res.json({ threadId: data.tracked.get(id).threadId, tracked: data.tracked.size });
     const fields = 'tweet.fields=author_id,referenced_tweets,created_at,conversation_id';
-    const { data: comment } = await request(req, `/tweets/${id}?${fields}`);
-    if (comment?.author_id !== req.session.account.id || !isId(parentId(comment))) {
-      return res.status(400).json({ error: 'Use a reply that you published from the connected account.' });
+    let comment = data.published.get(id);
+    if (comment) comment = { ...comment, author_id: req.session.account.id, created_at: comment.date };
+    else {
+      try {
+        const result = await request(req, `/tweets/${id}?${fields}`);
+        comment = result?.data;
+      } catch (error) {
+        if (error.billing) return res.status(402).json({
+          error: 'Treg rejected this exact post lookup (HTTP 402). ' + error.billing.reason
+        });
+        throw error;
+      }
     }
-    const { data: parent, includes } = await request(req, `/tweets/${parentId(comment)}?tweet.fields=author_id,conversation_id&expansions=author_id`);
+    if (comment?.id !== id || comment.author_id !== req.session.account.id) {
+      return res.status(400).json({ error: 'Use a post or reply published by the connected X account.' });
+    }
+    const parentPostId = parentId(comment);
+    if (!parentPostId && (!comment.conversation_id || comment.conversation_id === id)) {
+      const post = {
+        id, text: comment.text || '', date: comment.created_at || new Date().toISOString(),
+        outgoing: true, url: statusUrl(id)
+      };
+      const thread = { id: rootThreadId, kind: 'public', publishedPost: post, messages: [post], unread: 0, updated: post.date };
+      data.threads.set(rootThreadId, thread);
+      queuePublicThread(data, thread);
+      await saveInbox(req, data);
+      data.lastSync = 0;
+      return res.status(201).json({ threadId: rootThreadId, tracked: data.tracked.size });
+    }
+    if (!isId(parentPostId)) return res.status(400).json({ error: 'The provider did not identify the parent post for that reply.' });
+    if (data.tracked.size >= 30) return res.status(400).json({ error: 'This local session can track up to 30 comments.' });
+    const { data: parent, includes } = await request(req, `/tweets/${parentPostId}?tweet.fields=author_id,conversation_id&expansions=author_id`);
     if (!parent?.author_id || parent.author_id === req.session.account.id) {
       return res.status(400).json({ error: 'Choose a comment you left on another account’s post.' });
     }
@@ -335,7 +364,7 @@ export function createInbox(request, index) {
     await saveInbox(req, data);
     data.lastSync = 0;
     data.publicSearches = new Map();
-    res.status(201).json({ tracked: data.tracked.size });
+    res.status(201).json({ threadId, tracked: data.tracked.size });
   });
 
   router.post('/dm-access', (req, res) => {

@@ -313,9 +313,10 @@ export function createInbox(api) {
     const button = track.querySelector('button');
     button.disabled = true;
     try {
-      await api('/api/inbox/track', { comment: get('#comment-link').value });
+      const result = await api('/api/inbox/track', { comment: get('#comment-link').value });
       track.reset();
       await refresh();
+      if (result.threadId) await openThread(result.threadId);
     } catch (error) { summary.textContent = error.message; }
     finally { button.disabled = false; }
   });

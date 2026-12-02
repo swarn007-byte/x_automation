@@ -30,7 +30,7 @@ The live path requires X API access and available credits. The app binds to loop
 ## Inbox and notifications
 
 1. Post a comment from the same X account connected to Polluxa. The open Polluxa tab automatically looks for recent inbound replies to that account and checks they target one of its posts or comments.
-2. Click the notification or open **Inbox** when someone responds. You can optionally pin a specific comment link to also search that exact conversation and see a waiting thread before anyone replies.
+2. Click the notification or open **Inbox** when someone responds. To bring one of your existing X posts or replies into Inbox, paste its link under **Open an X post or reply** and choose **Open in Inbox**. This looks up the selected post for the Inbox without importing your older timeline into Agev0’s source index.
 3. Click **Enable DM inbox** to also check recent incoming one-to-one X messages. A DM can arrive from someone outside a tracked post. Existing recent DMs can appear on the first sync.
 4. Click a notification or inbox row to open the chat. **Follow** sends a follow request for that author. **Send on X** sends a public reply to the latest message or a DM to the same conversation. X can still reject a public reply or follow based on its rules.
 
