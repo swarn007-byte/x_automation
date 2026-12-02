@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import { draftReply } from './agev0.js';
+import { draftReply, draftProvider } from './agev0.js';
 
 const isId = value => typeof value === 'string' && /^\d{1,20}$/.test(value);
 const statusUrl = id => `https://x.com/i/status/${id}`;
@@ -551,7 +551,7 @@ export function createInbox(request, index) {
       if (index) {
         const account = 'x:' + req.session.account.id;
         try {
-          indexed = await index.retrieve(account, input, { keywordOnly: !process.env.AGEV0_XAI_API_KEY?.trim() });
+          indexed = await index.retrieve(account, input, { keywordOnly: !draftProvider() });
         } catch {
           unavailable = true;
         }

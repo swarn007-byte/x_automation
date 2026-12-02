@@ -40,8 +40,17 @@ export function retrieveSources({ comment, parent, post, profile }) {
     .map(({ score, ...source }, index) => ({ ...source, key: String(index + 1) }));
 }
 
-async function writeWithGrok({ comment, parent, post, sources }, key, model) {
-  const response = await fetch('https://api.x.ai/v1/chat/completions', {
+export function draftProvider() {
+  const groq = process.env.GROQ_API_KEY?.trim();
+  if (groq) return { name: 'Groq', key: groq, endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    model: process.env.AGEV0_GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile' };
+  const grok = process.env.AGEV0_XAI_API_KEY?.trim();
+  if (grok) return { name: 'Grok', key: grok, endpoint: 'https://api.x.ai/v1/chat/completions',
+    model: process.env.AGEV0_XAI_MODEL?.trim() || 'grok-4-1-fast-non-reasoning' };
+}
+
+async function writeDraft({ comment, parent, post, sources }, { endpoint, key, model }) {
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     redirect: 'error',
@@ -66,12 +75,12 @@ async function writeWithGrok({ comment, parent, post, sources }, key, model) {
       ]
     })
   });
-  if (!response.ok) throw Error('Grok unavailable');
+  if (!response.ok) throw Object.assign(Error('Draft provider request failed'), { httpStatus: response.status });
   return JSON.parse((await response.json()).choices[0].message.content);
 }
 
 function sourceDraft(comment, root, sources, demo) {
-  const question = comment.text.replace(/@\w+/g, '').trim();
+  const question = comment.text.replace(/@\w+/g, '').replace(/\bdeatils\b/gi, 'details').trim();
   if (root && /^(?:please\s+)?(?:(?:give|share|send|more)\s+)?(?:me\s+)?(?:more\s+)?(?:the\s+)?(?:details|info|information)[?!.\s]*$|^tell me more[?!.\s]*$/i.test(question)) {
     const text = 'Here’s what we shared: ' + root.excerpt;
     if (twitterText.parseTweet(text).valid) return { status: 'draft', method: 'extractive', text, sources: [root] };
@@ -99,28 +108,29 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
   if (!sources.length) return trace(needsReview('No relevant source found for this question in the available posts or documents.'), 'No draft generated');
   const localDraft = () => sourceDraft(comment, currentPost && sources[0], sources, demo);
   if (demo) return localDraft() || { status: 'review', reason: 'No source answers this question. Review the excerpts below.', sources };
-  const key = process.env.AGEV0_XAI_API_KEY?.trim();
-  if (!key) {
+  const provider = draftProvider();
+  if (!provider) {
     const draft = localDraft();
     return trace(draft || {
-      status: 'review', reason: 'Grok is not configured. Use the matched sources to write a reply.', sources
-    }, draft ? 'Local source draft · Grok key missing' : 'No draft generated · Grok key missing');
+      status: 'review', reason: 'No model is configured. Use the matched sources to write a reply.', sources
+    }, draft ? 'Local source draft · No model configured' : 'No draft generated · No model configured');
   }
 
   let result;
   try {
-    result = await writeWithGrok({ comment, parent, post, sources }, key, process.env.AGEV0_XAI_MODEL?.trim() || 'grok-4-1-fast-non-reasoning');
-  } catch {
+    result = await writeDraft({ comment, parent, post, sources }, provider);
+  } catch (error) {
+    const status = error.httpStatus ? ' (HTTP ' + error.httpStatus + ')' : '';
     return trace(localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources },
-      'Grok request failed · Local drafting attempted');
+      provider.name + ' request failed' + status + ' · Local drafting attempted');
   }
   const text = typeof result?.reply === 'string' ? result.reply.trim() : '';
   const used = Array.isArray(result?.sources) ? sources.filter(source => result.sources.includes(source.key)) : [];
   if (!text || !twitterText.parseTweet(text).valid) {
     return trace(localDraft() || { status: 'review', reason: 'Agev0 did not generate a usable draft. You can review the source excerpts below.', sources },
-      'Grok returned no usable draft · Local drafting attempted');
+      provider.name + ' returned no usable draft · Local drafting attempted');
   }
-  return trace({ status: 'draft', method: 'grok', text, sources: used, ...(!used.length && {
-    notice: 'Grok did not cite a specific excerpt. Verify this draft before sending.'
-  }) }, 'Sent these excerpts to Grok');
+  return trace({ status: 'draft', method: provider.name.toLowerCase(), text, sources: used, ...(!used.length && {
+    notice: provider.name + ' did not cite a specific excerpt. Verify this draft before sending.'
+  }) }, 'Sent these excerpts to ' + provider.name);
 }
