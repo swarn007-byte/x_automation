@@ -518,7 +518,28 @@ export function createInbox(request, index) {
     data.drafting = true;
     try {
       const parent = thread.messages.find(message => message.id === target.parentId);
-      const post = thread.publishedPost;
+      let post = thread.publishedPost;
+      let postLookupFailed = false;
+      if (!post.text?.trim()) {
+        const saved = data.published.get(post.id);
+        if (saved?.text?.trim()) {
+          post = saved;
+        } else {
+          try {
+            const { data: original } = await request(req,
+              `/tweets/${post.id}?tweet.fields=author_id,conversation_id,created_at,referenced_tweets`);
+            post = ownRoot(original, post.id, req.session.account.id) || post;
+          } catch {
+            postLookupFailed = true;
+          }
+        }
+        if (post.text?.trim()) {
+          thread.publishedPost = post;
+          thread.messages = thread.messages.map(message => message.id === post.id ? post : message);
+          queuePublicThread(data, thread);
+          await saveInbox(req, data);
+        }
+      }
       const profile = [...(data.agev0Timeline?.values() || []), ...data.published.values()]
         .filter(source => !source.postScope || source.postScope === post.id);
       const input = { comment: target, parent, post, profile };
@@ -533,7 +554,12 @@ export function createInbox(request, index) {
         }
       }
       const result = await draftReply({ ...input, indexed });
-      if (unavailable) result.notice = 'The source index was partly unavailable. Review the excerpts before using this result.';
+      const notices = [
+        result.notice,
+        postLookupFailed && 'The X provider could not load the original post for this draft.',
+        unavailable && 'The source index was partly unavailable. Review the excerpts before using this result.'
+      ].filter(Boolean);
+      if (notices.length) result.notice = notices.join(' ');
       if (result.status === 'draft') {
         const id = randomUUID();
         if (data.drafts.size >= 30) data.drafts.delete(data.drafts.keys().next().value);
