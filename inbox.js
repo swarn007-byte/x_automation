@@ -261,16 +261,37 @@ export function createInbox(request, index) {
         date: post.created_at || new Date().toISOString()
       });
     }
+    const unresolved = new Set();
+    const author = req.session.account.id;
+    for (const { status, value } of results) {
+      if (status !== 'fulfilled' || !value.automatic) continue;
+      for (const reply of value.result.data || []) {
+        const parent = parentId(reply);
+        const root = reply.conversation_id || parents.get(parent)?.conversation_id;
+        if (!isId(root) || reply.author_id === author || published.has(root) || parents.get(root)?.author_id) continue;
+        if (reply.in_reply_to_user_id === author || parents.get(parent)?.author_id === author) unresolved.add(root);
+      }
+    }
+    await Promise.allSettled([...unresolved].slice(0, 8).map(async id => {
+      const { data: root } = await request(req, `/tweets/${id}?tweet.fields=author_id,conversation_id,created_at,referenced_tweets`);
+      if (root?.id === id) parents.set(id, root);
+      const owned = ownRoot(root, id, author);
+      if (owned) published.set(id, owned);
+    }));
     for (const { status, value } of results) {
       if (status !== 'fulfilled') continue;
       const { result, automatic } = value;
       for (const post of [...(result.data || [])].reverse()) {
         const parent = parentId(post);
-        if (!isId(parent) || !isId(post.author_id)) continue;
+        if (!isId(post.author_id)) continue;
         const tracked = trackedSnapshot.get(parent);
         const original = parents.get(parent);
         const root = post.conversation_id || original?.conversation_id;
-        const publishedPost = published.get(root) || published.get(parent) || conversationPosts.get(parent);
+        const ownRootByReply = isId(root) && root === parent && !original?.author_id && post.in_reply_to_user_id === author;
+        const publishedPost = published.get(root) || published.get(parent) || conversationPosts.get(parent) ||
+          (ownRootByReply ? { id: root, text: '', outgoing: true, url: statusUrl(root),
+            date: post.created_at || new Date().toISOString() } : undefined);
+        if (!isId(parent) && !publishedPost) continue;
         const outgoing = post.author_id === req.session.account.id;
         const ownComment = original?.author_id === req.session.account.id ||
           (!original?.author_id && post.in_reply_to_user_id === req.session.account.id);
@@ -287,7 +308,10 @@ export function createInbox(request, index) {
           outgoing, parentId: parent, text: post.text || '',
           date: post.created_at || new Date().toISOString(), messageId: post.id
         });
-        if (publishedPost) conversationPosts.set(post.id, publishedPost);
+        if (publishedPost) {
+          published.set(publishedPost.id, publishedPost);
+          conversationPosts.set(post.id, publishedPost);
+        }
       }
     }
     if (results.every(result => result.status === 'rejected')) throw results[0].reason;
@@ -322,11 +346,11 @@ export function createInbox(request, index) {
       const profile = syncProfile(req, data).catch(error => {
         data.sourceSync = { status: 'failed', ...(error.upstreamStatus && { code: error.upstreamStatus }) };
       });
-      data.sync = Promise.allSettled([profile.then(() => publicReplies(req, data)), directMessages(req, data)]).then(results => {
+      data.sync = Promise.allSettled([publicReplies(req, data), directMessages(req, data), profile]).then(results => {
         const status = result => result.status === 'rejected' ? result.reason.upstreamStatus || result.reason.status || 502 : undefined;
         data.publicError = status(results[0]);
         data.dmError = status(results[1]);
-        data.issues = results.flatMap((result, i) => result.status === 'fulfilled' ? [] :
+        data.issues = results.slice(0, 2).flatMap((result, i) => result.status === 'fulfilled' ? [] :
           [`${i ? 'DM inbox' : 'Public replies'}: ${result.reason.status < 500 ? result.reason.message : 'Provider request failed.'}`]);
       }).finally(() => { data.sync = null; });
     }
@@ -347,7 +371,7 @@ export function createInbox(request, index) {
     const data = state(req);
     const rootThreadId = 'public-' + id;
     const existing = data.threads.get(rootThreadId);
-    if (existing?.publishedPost) return res.json({ threadId: existing.id, tracked: data.tracked.size });
+    if (existing?.publishedPost?.text) return res.json({ threadId: existing.id, tracked: data.tracked.size });
     if (data.tracked.has(id)) return res.json({ threadId: data.tracked.get(id).threadId, tracked: data.tracked.size });
     const fields = 'tweet.fields=author_id,referenced_tweets,created_at,conversation_id';
     let comment = data.published.get(id);
@@ -372,7 +396,9 @@ export function createInbox(request, index) {
         id, text: comment.text || '', date: comment.created_at || new Date().toISOString(),
         outgoing: true, url: statusUrl(id)
       };
-      const thread = { id: rootThreadId, kind: 'public', publishedPost: post, messages: [post], unread: 0, updated: post.date };
+      const thread = existing?.publishedPost
+        ? { ...existing, publishedPost: post, messages: existing.messages.map(message => message.id === id ? post : message) }
+        : { id: rootThreadId, kind: 'public', publishedPost: post, messages: [post], unread: 0, updated: post.date };
       data.threads.set(rootThreadId, thread);
       queuePublicThread(data, thread);
       for (const reply of data.agev0Timeline?.values() || []) {
