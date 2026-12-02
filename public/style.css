@@ -78,6 +78,11 @@ textarea { resize: vertical; min-height: 90px; }
 .inbox-sidebar form button { margin: 8px 0 15px; }
 #inbox-summary, #chat-status { color: var(--muted); line-height: 1.45; font-size: .87rem; overflow-wrap: anywhere; }
 #inbox-summary span { display: block; margin-top: 7px; }
+#inbox-reply-checks { margin: 10px 0; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+#inbox-reply-checks summary { cursor: pointer; font-weight: 700; }
+#inbox-reply-checks ul { padding-left: 15px; }
+#inbox-reply-checks li { margin-block: 8px; }
+#inbox-reply-checks li span { display: block; }
 #inbox-list { list-style: none; padding: 0; display: grid; gap: 8px; }
 .conversation { display: grid; justify-content: start; width: 100%; text-align: left; gap: 4px; overflow-wrap: anywhere; }
 .conversation span { font-size: .78rem; color: var(--muted); }

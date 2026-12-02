@@ -70,6 +70,30 @@ async function saveXConnection(req) {
   await save(req);
 }
 
+function tregBillingDetails(payload, headers) {
+  const fields = [payload, payload?.error, ...(Array.isArray(payload?.errors) ? payload.errors.slice(0, 5) : [])]
+    .flatMap(value => typeof value === 'string' ? [value] :
+      [value?.code, value?.type, value?.title, value?.detail, value?.message])
+    .filter(value => typeof value === 'string').map(value => value.slice(0, 400));
+  const message = fields.join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
+  const reason = fields.some(value => /^https:\/\/api\.(?:x|twitter)\.com\/2\/problems\/(?:credits|usage-capped)\/?$/i.test(value))
+    ? 'The response identifies an X API credits or usage limit.'
+    : /minimum (?:required )?(?:balance|credits)|(?:balance|credits).{0,25}below.{0,15}minimum/i.test(message)
+    ? 'The response mentions a minimum balance for this request.'
+    : /(?:workspace|organization|organisation|org) (?:not found|mismatch|not authorized)|wrong (?:workspace|organization)/i.test(message)
+    ? 'The response indicates a workspace or organization mismatch.'
+    : /(?:insufficient|not enough) (?:available )?(?:credit|balance|fund)|credits? ?depleted|out of credits/i.test(message)
+    ? 'The response reports insufficient available credits for this request.'
+    : /billing (?:is )?(?:disabled|inactive|not enabled)|no active billing/i.test(message)
+    ? 'The response says billing is inactive for this request.'
+    : 'The response does not identify a verified billing cause.';
+  const requestId = headers.get('x-treg-request-id') || headers.get('x-request-id') || headers.get('x-transaction-id');
+  return {
+    reason, workspace: tregOrg ? 'Explicit workspace (TREG_ORG set)' : 'Token default (TREG_ORG unset)',
+    ...(/^[a-f0-9]{8,64}$|^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId || '') && { requestId })
+  };
+}
+
 async function xRequest(provider, path, token, options = {}) {
   const useTreg = provider === 'treg';
   const xUrl = `https://api.x.com/2${path}`;
@@ -101,6 +125,7 @@ async function xRequest(provider, path, token, options = {}) {
     const error = new Error(messages[upstream.status] || 'X could not complete this request.');
     error.status = [400, 401, 402, 403, 404, 429].includes(upstream.status) ? upstream.status : 502;
     error.upstreamStatus = upstream.status;
+    if (useTreg && upstream.status === 402) error.billing = tregBillingDetails(payload, upstream.headers);
     const reset = upstream.headers.get('x-rate-limit-reset');
     if (reset && /^\d+$/.test(reset)) error.retryAfter = Math.max(1, Number(reset) - Math.floor(Date.now() / 1000));
     throw error;

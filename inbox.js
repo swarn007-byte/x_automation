@@ -198,6 +198,14 @@ export function createInbox(request, index) {
       cursors.set(scope, cursor);
       return { result, automatic: scope === automaticScope };
     }));
+    data.replyChecks = results.map((outcome, i) => {
+      const postIds = i === 0 ? [] : ids.slice((i - 1) * 10, i * 10);
+      const label = i === 0 ? 'Replies to your handle' :
+        'Thread search · ' + postIds.length + (postIds.length === 1 ? ' post' : ' posts');
+      if (outcome.status === 'fulfilled') return { label, postIds, ok: true, count: outcome.value.result.data?.length || 0 };
+      const { reason } = outcome;
+      return { label, postIds, ok: false, status: reason?.upstreamStatus || reason?.status, billing: reason?.billing };
+    });
     const parents = new Map();
     const users = new Map();
     for (const result of results) {
@@ -242,8 +250,7 @@ export function createInbox(request, index) {
         if (publishedPost) conversationPosts.set(post.id, publishedPost);
       }
     }
-    const failure = results.find(result => result.status === 'rejected');
-    if (failure) throw failure.reason;
+    if (results.every(result => result.status === 'rejected')) throw results[0].reason;
   }
 
   async function directMessages(req, data) {
@@ -290,7 +297,7 @@ export function createInbox(request, index) {
     const waiting = [...data.published.values()].filter(post => !visiblePosts.has(post.id));
     res.json({ threads: threads.sort((a, b) => b.updated.localeCompare(a.updated)), waiting,
       tracked: data.tracked.size, dms: data.dms, issues: data.issues || [], sourceSync: data.sourceSync,
-      publicError: data.publicError, dmError: data.dmError,
+      publicError: data.publicError, dmError: data.dmError, replyChecks: data.replyChecks || [],
       storage: data.storageError ? 'unavailable' : index ? 'persistent' : 'session' });
   });
 

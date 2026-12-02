@@ -26,7 +26,7 @@ export function createInbox(api) {
   const assistant = get('#chat-agev0');
   let currentAccount, active, timer, pending, toastId, publicOnly, replyTo, provider, publicError;
   let draftWork, hydrated = false;
-  let rows = [], notified = new Set(), enabled = false, generation = 0;
+  let rows = [], replyChecks = [], notified = new Set(), enabled = false, generation = 0;
 
   const name = entry => entry.handle ? '@' + entry.handle : 'X user ' + entry.authorId;
   const title = thread => {
@@ -35,8 +35,10 @@ export function createInbox(api) {
   };
   const type = thread => thread.kind === 'dm' ? 'Direct message' : thread.publishedPost ? 'Replies to your post' : 'Public reply';
   const threadStatus = thread => {
-    if (thread.kind === 'public' && publicError) {
-      const reason = publicError === 402 ? 'Reply sync blocked by billing' : 'Reply sync unavailable';
+    const postId = thread.publishedPost?.id || (thread.waiting && thread.messages[0].id);
+    const failedThread = replyChecks.find(check => !check.ok && check.postIds.includes(postId));
+    if (thread.kind === 'public' && (publicError || failedThread)) {
+      const reason = (failedThread?.status ?? publicError) === 402 ? 'Reply sync blocked by billing' : 'Reply sync unavailable';
       return thread.targetId ? type(thread) + ' · ' + reason : reason;
     }
     return thread.targetId ? type(thread) : 'Waiting for reply';
@@ -127,7 +129,8 @@ export function createInbox(api) {
       : blockedByBilling ? 'Check the credits for your connected X app.'
       : publicError ? 'Check the provider error shown in the Inbox sidebar.'
       : 'Posts and replies will appear here as they sync.';
-    get('#inbox-help').hidden = !blockedByBilling || provider !== 'treg';
+    get('#inbox-help').hidden = provider !== 'treg' ||
+      !(blockedByBilling || replyChecks.some(check => check.status === 402));
     chat.hidden = !thread;
     get('#chat-empty').hidden = Boolean(thread);
     if (!thread) return;
@@ -205,15 +208,17 @@ export function createInbox(api) {
     enabled = data.dms;
     dm.textContent = enabled ? 'Pause DM inbox' : 'Enable DM inbox';
     publicError = data.publicError;
+    replyChecks = data.replyChecks || [];
     const issues = data.issues.map(issue => {
       if (issue.startsWith('Public replies:') && publicError === 402 && provider === 'treg') {
-        return 'Public replies (HTTP 402): Check credits in your Treg workspace.';
+        return 'Public replies (HTTP 402): See Reply sync details.';
       }
       if (issue.startsWith('DM inbox:') && data.dmError === 403) {
         return 'DMs (HTTP 403): Grant direct-message access in the connected provider, or pause the DM inbox.';
       }
       return issue;
     });
+    if (!publicError && replyChecks.some(check => !check.ok)) issues.push('Some reply searches failed. See Reply sync details.');
     const inboxStatus = issues.join(' · ') || 'Listening for replies to @' + currentAccount.username +
       (data.tracked ? ' · ' + data.tracked + ' pinned' : '');
     const sync = data.sourceSync;
@@ -225,6 +230,19 @@ export function createInbox(api) {
     const storage = data.storage === 'session' ? 'Inbox history is session-only. Set AGEV0_DATABASE_URL to keep public chats.'
       : data.storage === 'unavailable' ? 'Saved Inbox history is temporarily unavailable.' : '';
     summary.replaceChildren(...[inboxStatus, sourceStatus, storage].filter(Boolean).map(text => make('span', text)));
+    const details = get('#inbox-reply-checks');
+    details.hidden = !replyChecks.length;
+    details.querySelector('ul').replaceChildren(...replyChecks.map(check => {
+      const item = make('li', '');
+      const outcome = check.ok ? check.count + (check.count === 1 ? ' result returned' : ' results returned')
+        : check.status ? 'HTTP ' + check.status : 'Request failed';
+      item.append(make('strong', check.label + ' · ' + outcome));
+      if (check.billing) {
+        item.append(make('span', check.billing.reason), make('span', check.billing.workspace));
+        if (check.billing.requestId) item.append(make('span', 'Request ID: ' + check.billing.requestId));
+      }
+      return item;
+    }));
     const newItems = rows.filter(thread => thread.unread && !notified.has(thread.targetId));
     for (const thread of newItems) notified.add(thread.targetId);
     if (newItems.length) {
@@ -367,6 +385,9 @@ export function createInbox(api) {
       provider = nextProvider;
       publicOnly = provider === 'twitterapi';
       publicError = undefined;
+      replyChecks = [];
+      get('#inbox-reply-checks').hidden = true;
+      get('#inbox-reply-checks').open = false;
       hydrated = false;
       dm.hidden = publicOnly;
       get('#inbox-description').textContent = publicOnly ? 'Public replies on X.' : 'Public replies and direct messages on X.';
