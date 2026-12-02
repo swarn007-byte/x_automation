@@ -34,6 +34,13 @@ export function createInbox(api) {
     return post ? post.text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'Your X post' : name(thread);
   };
   const type = thread => thread.kind === 'dm' ? 'Direct message' : thread.publishedPost ? 'Replies to your post' : 'Public reply';
+  const threadStatus = thread => {
+    if (thread.kind === 'public' && publicError) {
+      const reason = publicError === 402 ? 'Reply sync blocked by billing' : 'Reply sync unavailable';
+      return thread.targetId ? type(thread) + ' · ' + reason : reason;
+    }
+    return thread.targetId ? type(thread) : 'Waiting for reply';
+  };
   const route = (id, action) => '/api/inbox/threads/' + encodeURIComponent(id) + '/' + action;
   const current = () => rows.find(thread => thread.id === active);
 
@@ -104,7 +111,7 @@ export function createInbox(api) {
       const button = make('button', '', 'conversation');
       button.type = 'button';
       button.setAttribute('aria-current', String(thread.id === active));
-      button.append(make('strong', title(thread)), make('span', (thread.targetId ? type(thread) : 'Waiting for reply') + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
+      button.append(make('strong', title(thread)), make('span', threadStatus(thread) + (thread.unread ? ' · ' + thread.unread + ' new' : '')));
       button.addEventListener('click', () => openThread(thread.id));
       item.append(button);
       return item;
@@ -120,12 +127,12 @@ export function createInbox(api) {
       : blockedByBilling ? 'Check the credits for your connected X app.'
       : publicError ? 'Check the provider error shown in the Inbox sidebar.'
       : 'Posts and replies will appear here as they sync.';
-    get('#inbox-help').hidden = rows.length > 0 || !blockedByBilling || provider !== 'treg';
+    get('#inbox-help').hidden = !blockedByBilling || provider !== 'treg';
     chat.hidden = !thread;
     get('#chat-empty').hidden = Boolean(thread);
     if (!thread) return;
     get('#chat-title').textContent = title(thread);
-    get('#chat-kind').textContent = thread.targetId ? type(thread) : 'Waiting for reply';
+    get('#chat-kind').textContent = threadStatus(thread);
     const targetId = replyTo || (!thread.publishedPost && thread.targetId);
     const target = thread.messages.find(message => message.id === targetId);
     form.hidden = !target;
