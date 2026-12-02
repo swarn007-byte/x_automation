@@ -41,7 +41,10 @@ export function createInbox(api) {
       const reason = (failedThread?.status ?? publicError) === 402 ? 'Reply sync blocked by billing' : 'Reply sync unavailable';
       return thread.targetId ? type(thread) + ' · ' + reason : reason;
     }
-    return thread.targetId ? type(thread) : 'Waiting for reply';
+    if (thread.targetId) return type(thread);
+    const rootId = thread.publishedPost?.id;
+    return rootId && thread.messages.some(message => message.outgoing && message.id !== rootId)
+      ? 'Your reply synced' : 'Waiting for reply';
   };
   const route = (id, action) => '/api/inbox/threads/' + encodeURIComponent(id) + '/' + action;
   const current = () => rows.find(thread => thread.id === active);
@@ -257,10 +260,12 @@ export function createInbox(api) {
     render();
   }
 
-  async function refresh(live = true) {
+  async function refresh(live = true, manual = false) {
     const version = generation;
     if (!currentAccount || pending === version) return;
     pending = version;
+    const button = get('#inbox-refresh');
+    if (live) button.disabled = true;
     try {
       if (live && !hydrated) {
         const saved = await api('/api/inbox').catch(() => null);
@@ -270,14 +275,17 @@ export function createInbox(api) {
           showInboxData(saved);
         }
       }
-      const data = await api('/api/inbox' + (live ? '?refresh=1' : ''));
+      const data = await api('/api/inbox' + (live ? '?refresh=1' : '') + (manual ? '&manual=1' : ''));
       if (version !== generation) return;
       hydrated = true;
       showInboxData(data);
     } catch (error) {
       if (version === generation) summary.textContent = error.message;
     } finally {
-      if (pending === version) pending = null;
+      if (pending === version) {
+        pending = null;
+        button.disabled = false;
+      }
     }
   }
 
@@ -306,6 +314,7 @@ export function createInbox(api) {
 
   toggle.onclick = () => { show(panel.hidden); if (!panel.hidden) refresh(); };
   get('#inbox-back').onclick = () => show(false);
+  get('#inbox-refresh').onclick = () => refresh(true, true);
   toastOpen.onclick = () => openThread(toastId);
   get('#toast-dismiss').onclick = () => { toast.hidden = true; };
   track.addEventListener('submit', async event => {

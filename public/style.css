@@ -71,6 +71,7 @@ textarea { resize: vertical; min-height: 90px; }
 .inbox-panel { border: 1px solid var(--border); border-radius: 24px; overflow: hidden; background: #fff; }
 .inbox-panel > .inbox-top { padding: 25px; border-bottom: 1px solid var(--border); }
 .inbox-top { display: flex; gap: 14px; align-items: center; justify-content: space-between; }
+.inbox-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .inbox-top h3, .inbox-top p { margin: 0; }
 .inbox-top p { color: var(--muted); font-size: .86rem; margin-top: 4px; }
 .inbox-layout { display: grid; grid-template-columns: minmax(195px, 275px) minmax(0, 1fr); }

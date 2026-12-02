@@ -341,7 +341,8 @@ export function createInbox(request, index) {
 
   router.get('/', async (req, res) => {
     const data = state(req);
-    if (req.query.refresh === '1' && !data.sync && Date.now() - data.lastSync >= 55_000) {
+    const interval = req.query.manual === '1' ? 10_000 : 55_000;
+    if (req.query.refresh === '1' && !data.sync && Date.now() - data.lastSync >= interval) {
       data.lastSync = Date.now();
       const profile = syncProfile(req, data).catch(error => {
         data.sourceSync = { status: 'failed', ...(error.upstreamStatus && { code: error.upstreamStatus }) };
