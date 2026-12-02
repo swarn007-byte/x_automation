@@ -295,10 +295,7 @@ export function createAgev0Index(connectionString, embeddingUrl) {
         const overlap = core.filter(term => terms.has(term)).length;
         if (source.kind === 'post' && !source.postScope && source.id !== 'post-' + post.id &&
             [...topic].filter(term => terms.has(term)).length < Math.min(topic.size, 2)) return false;
-        const contextMatch = core.length <= 4 && overlap > 0 &&
-          context.some(term => !core.includes(term) && terms.has(term));
-        return overlap >= Math.min(core.length, 2) || contextMatch ||
-          (!keywordOnly && source.channels.includes('semantic'));
+        return overlap > 0 || (!keywordOnly && source.channels.includes('semantic'));
       }).sort((a,b) => (b.score + Number(b.postScope === post.id) * .02) -
                        (a.score + Number(a.postScope === post.id) * .02)).slice(0, 5);
     },
