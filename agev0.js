@@ -95,26 +95,32 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
     if (!deduped.has(identity)) deduped.set(identity, source);
   }
   const sources = [...deduped.values()].slice(0, 5).map((source, i) => ({ ...source, key: String(i + 1) }));
-  if (!sources.length) return needsReview('No relevant source found for this question in the available posts or documents.');
+  const trace = (result, generation) => demo ? result : { ...result, retrieved: sources, generation };
+  if (!sources.length) return trace(needsReview('No relevant source found for this question in the available posts or documents.'), 'No draft generated');
   const localDraft = () => sourceDraft(comment, currentPost && sources[0], sources, demo);
   if (demo) return localDraft() || { status: 'review', reason: 'No source answers this question. Review the excerpts below.', sources };
   const key = process.env.AGEV0_XAI_API_KEY?.trim();
-  if (!key) return localDraft() || {
-    status: 'review', reason: 'Grok is not configured. Use the matched sources to write a reply.', sources
-  };
+  if (!key) {
+    const draft = localDraft();
+    return trace(draft || {
+      status: 'review', reason: 'Grok is not configured. Use the matched sources to write a reply.', sources
+    }, draft ? 'Local source draft · Grok key missing' : 'No draft generated · Grok key missing');
+  }
 
   let result;
   try {
     result = await writeWithGrok({ comment, parent, post, sources }, key, process.env.AGEV0_XAI_MODEL?.trim() || 'grok-4-1-fast-non-reasoning');
   } catch {
-    return localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources };
+    return trace(localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources },
+      'Grok request failed · Local drafting attempted');
   }
   const text = typeof result?.reply === 'string' ? result.reply.trim() : '';
   const used = Array.isArray(result?.sources) ? sources.filter(source => result.sources.includes(source.key)) : [];
   if (!text || !twitterText.parseTweet(text).valid) {
-    return localDraft() || { status: 'review', reason: 'Agev0 did not generate a usable draft. You can review the source excerpts below.', sources };
+    return trace(localDraft() || { status: 'review', reason: 'Agev0 did not generate a usable draft. You can review the source excerpts below.', sources },
+      'Grok returned no usable draft · Local drafting attempted');
   }
-  return { status: 'draft', method: 'grok', text, sources: used, ...(!used.length && {
+  return trace({ status: 'draft', method: 'grok', text, sources: used, ...(!used.length && {
     notice: 'Grok did not cite a specific excerpt. Verify this draft before sending.'
-  }) };
+  }) }, 'Sent these excerpts to Grok');
 }

@@ -519,16 +519,19 @@ export function createInbox(request, index) {
     try {
       const parent = thread.messages.find(message => message.id === target.parentId);
       let post = thread.publishedPost;
+      let postContext = post.text?.trim() ? 'Original post loaded from Inbox' : 'Original post text unavailable';
       let postLookupFailed = false;
       if (!post.text?.trim()) {
         const saved = data.published.get(post.id);
         if (saved?.text?.trim()) {
           post = saved;
+          postContext = 'Original post loaded from the session';
         } else {
           try {
             const { data: original } = await request(req,
               `/tweets/${post.id}?tweet.fields=author_id,conversation_id,created_at,referenced_tweets`);
             post = ownRoot(original, post.id, req.session.account.id) || post;
+            if (post.text?.trim()) postContext = 'Original post loaded from X';
           } catch {
             postLookupFailed = true;
           }
@@ -554,6 +557,7 @@ export function createInbox(request, index) {
         }
       }
       const result = await draftReply({ ...input, indexed });
+      result.postContext = postContext;
       const notices = [
         result.notice,
         postLookupFailed && 'The X provider could not load the original post for this draft.',

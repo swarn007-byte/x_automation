@@ -58,6 +58,7 @@ export function createInbox(api) {
   }
 
   function renderDraft() {
+    const detailsOpen = assistant.querySelector('details[data-retrieval]')?.open;
     assistant.hidden = !draftWork;
     assistant.replaceChildren();
     if (!draftWork) return;
@@ -79,7 +80,15 @@ export function createInbox(api) {
       });
       assistant.append(use);
     }
-    if (result?.sources?.length) assistant.append(sourceDetails(result.sources));
+    if (result?.postContext) assistant.append(make('p', result.postContext));
+    if (result?.generation) assistant.append(make('p', result.generation));
+    if (result?.retrieved?.length) {
+      const details = sourceDetails(result.retrieved, 'Retrieved excerpts');
+      details.dataset.retrieval = 'true';
+      details.open = detailsOpen ?? true;
+      assistant.append(details);
+    }
+    if (result?.sources?.length) assistant.append(sourceDetails(result.sources, 'Sources used'));
   }
 
   function chooseReply(id) {
@@ -93,7 +102,7 @@ export function createInbox(api) {
     chooseReply(message.id);
     const work = draftWork = { threadId: thread.id, targetId: message.id };
     render();
-    field.focus();
+    assistant.focus();
     try {
       work.result = await api(route(thread.id, 'draft'), { targetId: message.id });
     } catch (error) {
@@ -186,11 +195,15 @@ export function createInbox(api) {
         });
         bubble.append(choose);
         if (thread.publishedPost) {
-          const draft = make('button', '✦ Draft with Agev0', 'message-reply agev0-action');
+          const selected = draftWork?.threadId === thread.id && draftWork.targetId === message.id;
+          const draft = make('button', selected && !draftWork.result ? 'Drafting…' : '✦ Draft with Agev0', 'message-reply agev0-action');
           draft.type = 'button';
-          draft.disabled = draftWork?.targetId === message.id && !draftWork.result;
+          draft.disabled = selected && !draftWork.result;
           draft.addEventListener('click', () => generateDraft(thread, message));
           bubble.append(draft);
+          if (selected && draftWork.result) {
+            bubble.append(make('small', draftWork.result.status === 'draft' ? 'Draft ready' : 'See draft panel'));
+          }
         }
       }
       return bubble;
