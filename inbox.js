@@ -106,6 +106,25 @@ export function createInbox(request, index) {
     for (const id of sorted.slice(0, -10)) data.published.delete(id);
   }
 
+  function savedRoot(data, id) {
+    return data.threads.get('public-' + id)?.publishedPost || data.published.get(id);
+  }
+
+  function ownRoot(post, id, author) {
+    if (post?.id !== id || post.author_id !== author || parentId(post) ||
+        (post.conversation_id && post.conversation_id !== id)) return;
+    return { id, text: post.text || '', url: statusUrl(id),
+      date: post.created_at || new Date().toISOString(), outgoing: true };
+  }
+
+  function addOwnReply(data, account, root, reply) {
+    add(data, {
+      id: 'public-' + root.id, kind: 'public', authorId: account.id, handle: account.username,
+      seed: root, publishedPost: root, messageId: reply.id, outgoing: true,
+      parentId: reply.parentId || root.id, text: reply.text, date: reply.date
+    });
+  }
+
   async function syncProfile(req, data) {
     const { provider, account: { id: author } } = req.session;
     if (!['treg', 'direct'].includes(provider)) return;
@@ -124,7 +143,8 @@ export function createInbox(request, index) {
     const sweep = data.profileSweep?.since === since ? data.profileSweep : undefined;
     const query = new URLSearchParams({
       max_results: '50', exclude: 'retweets',
-      'tweet.fields': 'author_id,conversation_id,created_at,referenced_tweets'
+      'tweet.fields': 'author_id,conversation_id,created_at,in_reply_to_user_id,referenced_tweets',
+      expansions: 'referenced_tweets.id'
     });
     if (since) query.set('since_id', since);
     else query.set('start_time', start.replace(/\.\d{3}Z$/, 'Z'));
@@ -142,12 +162,32 @@ export function createInbox(request, index) {
       if (!postScope && parentId(post)) continue;
       if (typeof post.text !== 'string' || !post.text.trim()) continue;
       posts.push({ id: post.id, text: post.text, url: statusUrl(post.id), postScope,
+        parentId: parentId(post), toAuthor: post.in_reply_to_user_id,
         date: post.created_at || new Date().toISOString(), outgoing: true });
     }
     rememberPublished(data, posts.filter(post => !post.postScope));
     const timeline = data.agev0Timeline ||= new Map();
     for (const post of posts) timeline.set(post.id, post);
     for (const id of [...timeline.keys()].sort((a,b) => a.length - b.length || a.localeCompare(b)).slice(0, -50)) timeline.delete(id);
+    const referenced = new Map((result.includes?.tweets || []).map(post => [post.id, post]));
+    const replyRoots = new Map();
+    const missingRoots = new Set();
+    for (const reply of posts) {
+      const id = reply.postScope;
+      if (!id || replyRoots.has(id)) continue;
+      const known = savedRoot(data, id) || ownRoot(referenced.get(id), id, author);
+      if (known) replyRoots.set(id, known);
+      else if (!referenced.has(id) && reply.toAuthor === author) missingRoots.add(id);
+    }
+    await Promise.allSettled([...missingRoots].slice(0, 5).map(async id => {
+      const { data: root } = await request(req, `/tweets/${id}?tweet.fields=author_id,conversation_id,created_at,referenced_tweets`);
+      const known = ownRoot(root, id, author);
+      if (known) replyRoots.set(id, known);
+    }));
+    for (const reply of posts) {
+      const root = replyRoots.get(reply.postScope);
+      if (root) addOwnReply(data, req.session.account, root, reply);
+    }
     if (index && posts.length) await index.indexPosts(scope, posts);
     // Finish the current window before advancing the cursor.
     const page = result.meta?.next_token;
@@ -335,6 +375,9 @@ export function createInbox(request, index) {
       const thread = { id: rootThreadId, kind: 'public', publishedPost: post, messages: [post], unread: 0, updated: post.date };
       data.threads.set(rootThreadId, thread);
       queuePublicThread(data, thread);
+      for (const reply of data.agev0Timeline?.values() || []) {
+        if (reply.postScope === id) addOwnReply(data, req.session.account, post, reply);
+      }
       await saveInbox(req, data);
       data.lastSync = 0;
       return res.status(201).json({ threadId: rootThreadId, tracked: data.tracked.size });
@@ -342,7 +385,26 @@ export function createInbox(request, index) {
     if (!isId(parentPostId)) return res.status(400).json({ error: 'The provider did not identify the parent post for that reply.' });
     if (data.tracked.size >= 30) return res.status(400).json({ error: 'This local session can track up to 30 comments.' });
     const { data: parent, includes } = await request(req, `/tweets/${parentPostId}?tweet.fields=author_id,conversation_id&expansions=author_id`);
-    if (!parent?.author_id || parent.author_id === req.session.account.id) {
+    if (!parent?.author_id) {
+      return res.status(400).json({ error: 'X did not return the parent post’s author.' });
+    }
+    if (parent.author_id === req.session.account.id) {
+      const rootId = comment.conversation_id || parent.conversation_id || parent.id;
+      if (isId(rootId)) {
+        let root = savedRoot(data, rootId) || ownRoot(parent, rootId, req.session.account.id);
+        if (!root && parent.id !== rootId) {
+          const result = await request(req, `/tweets/${rootId}?${fields}`);
+          root = ownRoot(result?.data, rootId, req.session.account.id);
+        }
+        if (root) {
+          addOwnReply(data, req.session.account, root, {
+            id, parentId: parentPostId, text: comment.text || '', date: comment.created_at || new Date().toISOString()
+          });
+          await saveInbox(req, data);
+          data.lastSync = 0;
+          return res.status(201).json({ threadId: 'public-' + root.id, tracked: data.tracked.size });
+        }
+      }
       return res.status(400).json({ error: 'Choose a comment you left on another account’s post.' });
     }
     const conversationId = comment.conversation_id || parent.conversation_id || parent.id;
