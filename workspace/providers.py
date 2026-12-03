@@ -24,6 +24,14 @@ def status_url(post_id):
     return f'https://x.com/i/status/{post_id}'
 
 
+def reply_to_post(request, target, text):
+    result = request_for(request, '/tweets', {'text': text, 'reply': {'in_reply_to_tweet_id': target}})
+    post_id = (result.get('data') or {}).get('id')
+    if not is_id(post_id):
+        raise ApiError('The provider did not confirm the reply. Check X before retrying.')
+    return status_url(post_id)
+
+
 def available():
     return {
         'direct': bool(env('X_CLIENT_ID')),

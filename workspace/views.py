@@ -147,11 +147,7 @@ def search_reply(request):
     target, text = data.get('targetId'), data.get('text')
     if not providers.is_id(target) or not isinstance(text, str) or not 1 <= len(text.strip()) <= 280:
         raise ApiError('Provide a valid target and a reply of 1 to 280 characters.', 400)
-    result = providers.request_for(request, '/tweets', {'text': text.strip(), 'reply': {'in_reply_to_tweet_id': target}})
-    post_id = (result.get('data') or {}).get('id')
-    if not providers.is_id(post_id):
-        raise ApiError('The provider did not confirm the reply. Check X before retrying.')
-    return JsonResponse({'url': providers.status_url(post_id)}, status=201)
+    return JsonResponse({'url': providers.reply_to_post(request, target, text.strip())}, status=201)
 
 
 def post_text(data):

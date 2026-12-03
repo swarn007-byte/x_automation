@@ -39,6 +39,10 @@ Use **Create post** to publish text, hashtags, and up to four JPEG, PNG, or WebP
 
 With **Inbox** open, choose a post to see replies in one thread. Select **Reply** on a comment to target that exact comment. Use **Open in Inbox** to look up a specific X post or reply by link, or **Refresh replies** to check immediately. The visible tab also checks roughly once a minute. Provider permissions, search coverage, and credits determine which posts and replies can be fetched. The DM inbox is opt-in and requires Official X or Treg with the necessary access.
 
+## SocialBot
+
+Open **SocialBot** to search up to 25 recent posts and reuse one reply across a reviewed selection. Mentions of the connected account and quotes of its posts are signals that SocialBot can try the X API. Select **Review replies** before sending. X determines which replies it accepts. Use **Copy & open on X** to handle a post individually. SocialBot does not automatically retry an unconfirmed send.
+
 ## Agev0 drafts
 
 Open **Agev0 demo** or [`/agev0.html`](http://localhost:3000/agev0.html) to try retrieval, draft review, and simulated sends. In a live Inbox thread, click **Draft with Agev0** beside a comment to see the retrieved excerpts and draft status. Agev0 uses the original post, parent reply when available, and matching sources from the connected account. **Send on X** publishes the reviewed reply.

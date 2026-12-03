@@ -1,6 +1,7 @@
 import { createInbox } from './inbox.js';
 import { createPublisher } from './publishing.js';
 import { createLibrary } from './agev0-library.js';
+import { createSocialBot } from './socialbot.js';
 
 const accountArea = document.querySelector('#account');
 const searchForm = document.querySelector('#search');
@@ -29,12 +30,13 @@ async function api(path, data) {
   });
   if (response.status === 204) return;
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'Request failed.');
+  if (!response.ok) throw Object.assign(new Error(body.error || 'Request failed.'), { status: response.status });
   return body;
 }
 
 const inbox = createInbox(api);
 const publisher = createPublisher(api, () => inbox.refresh(), () => inbox.open());
+const socialBot = createSocialBot(api);
 const connections = document.querySelector('#connections');
 const discovery = document.querySelector('#discovery');
 const headline = document.querySelector('#headline');
@@ -73,6 +75,7 @@ function renderProviders() {
 function renderAccount() {
   inbox.setAccount(account, provider);
   publisher.setAccount(account, provider);
+  socialBot.setAccount(account);
   accountArea.replaceChildren();
   connections.hidden = Boolean(account);
   addDocs.hidden = !account;

@@ -84,3 +84,45 @@ class WorkspaceTests(SimpleTestCase):
             result = self.get('/api/inbox?refresh=1').json()
         self.assertEqual(result['publicError'], 402)
         self.assertEqual(result['replyChecks'][0]['billing']['reason'], 'Test fixture')
+
+    @patch('workspace.storage.enabled', return_value=False)
+    @patch('workspace.providers.available', return_value={'treg': True})
+    @patch('workspace.providers.x_request', return_value={'data': {'id': '1', 'username': 'owner'}})
+    def test_socialbot_reviews_summons_and_prevents_repeat_sends(self, profile, availability, persistent):
+        self.post('/api/treg/connect', {})
+        search = {
+            'data': [
+                {'id': '801', 'author_id': '2', 'text': '@owner event details?',
+                 'entities': {'mentions': [{'id': '1', 'username': 'owner'}]}},
+                {'id': '802', 'author_id': '3', 'text': '#events'},
+                {'id': '803', 'author_id': '4', 'text': '#events Can I join?',
+                 'referenced_tweets': [{'type': 'quoted', 'id': '99'}]},
+                {'id': '804', 'author_id': '1', 'text': '#events My post',
+                 'referenced_tweets': [{'type': 'quoted', 'id': '99'}]},
+                {'id': '805', 'author_id': '5', 'text': 'Retweeted @owner',
+                 'entities': {'mentions': [{'id': '1', 'username': 'owner'}]},
+                 'referenced_tweets': [{'type': 'retweeted', 'id': '99'}]},
+            ],
+            'includes': {'tweets': [{'id': '99', 'author_id': '1'}]},
+        }
+        with patch('workspace.providers.request_for', return_value=search) as upstream:
+            rows = self.get('/api/socialbot/posts?q=%23events').json()['posts']
+            self.assertIn('max_results=25', upstream.call_args.args[1])
+        tickets = {row['id']: row['replyTicket'] for row in rows if 'replyTicket' in row}
+        self.assertEqual(set(tickets), {'801', '803'})
+
+        text = 'Event starts at 6 pm.'
+        with patch('workspace.providers.reply_to_post', return_value='https://x.com/i/status/123') as send:
+            unverified = self.post('/api/socialbot/reply', {'targetId': '802', 'text': text, 'replyTicket': tickets['801']})
+            self.assertEqual(unverified.status_code, 403)
+            self.assertEqual(send.call_count, 0)
+            payload = {'targetId': '801', 'text': text, 'replyTicket': tickets['801']}
+            self.assertEqual(self.post('/api/socialbot/reply', payload).json()['status'], 'sent')
+            self.assertEqual(self.post('/api/socialbot/reply', payload).json()['status'], 'alreadySent')
+            self.assertEqual(send.call_count, 1)
+
+        with patch('workspace.providers.reply_to_post', side_effect=ApiError('Timeout.')) as send:
+            payload = {'targetId': '803', 'text': text, 'replyTicket': tickets['803']}
+            self.assertEqual(self.post('/api/socialbot/reply', payload).json()['status'], 'unconfirmed')
+            self.assertEqual(self.post('/api/socialbot/reply', payload).json()['status'], 'unconfirmed')
+            self.assertEqual(send.call_count, 1)

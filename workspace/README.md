@@ -7,6 +7,7 @@
 | `http.py` | Same-origin checks, JSON request parsing, and API error responses. |
 | `providers.py` | Official X, Treg, and TwitterAPI.io clients and response normalization. |
 | `inbox.py` | Syncs recent replies and opted-in DMs, groups public replies by root post, and sends to the selected comment. |
+| `socialbot.py` | Searches X, verifies reply eligibility signals, and sends reviewed replies with a duplicate-send guard. |
 | `drafting.py` | Selects source excerpts, builds Groq or Grok input, and returns a draft or review status with its evidence. |
 | `documents.py` | Extracts and chunks PDF, DOCX, and TXT files. |
 | `storage.py` | Persists the account's sources, sync checkpoint, and public threads. Runs keyword or hybrid source retrieval. |

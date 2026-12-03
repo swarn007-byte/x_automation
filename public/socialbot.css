@@ -1,0 +1,52 @@
+#socialbot {
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 0;
+  width: min(100% - 24px, 820px);
+  max-height: calc(100dvh - 24px);
+  color: inherit;
+  background: #fff;
+  box-shadow: 0 24px 70px #20153f66;
+}
+#socialbot[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#socialbot::backdrop { background: #171228a8; }
+.socialbot-header, .socialbot-footer, .socialbot-section-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.socialbot-header {
+  padding: 18px 22px;
+  background: #f9f7ff;
+  border-bottom: 1px solid var(--border);
+}
+#socialbot-title { font-size: 25px; }
+.socialbot-body { padding: 20px 22px; overflow: auto; }
+.socialbot-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+#socialbot-search { margin-bottom: 22px; }
+#socialbot-search button { flex-shrink: 0; }
+.socialbot-compose { padding: 16px; background: #f9f7ff; border: 1px solid var(--border); border-radius: 14px; }
+#socialbot-message { min-height: 125px; }
+.socialbot-section-head h3 { margin: 0; font-size: 1rem; }
+#socialbot-results { display: grid; gap: 8px; padding: 0; list-style: none; }
+.socialbot-post { padding: 12px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.socialbot-choice { display: flex; align-items: center; gap: 9px; cursor: pointer; margin-bottom: 0; }
+.socialbot-choice input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+.socialbot-post-text { white-space: pre-wrap; font-size: .9rem; line-height: 1.45; margin: 7px 0; }
+.socialbot-post-status, #socialbot-status, #socialbot-identity, #socialbot-empty, #socialbot-hint {
+  color: var(--muted); font-size: .83rem; line-height: 1.45; margin: 4px 0 0;
+}
+.socialbot-post-status { display: block; }
+.socialbot-compact { padding: 5px 9px; font-size: .8rem; }
+.socialbot-post a { margin-top: 8px; }
+.socialbot-footer { border-top: 1px solid var(--border); padding: 14px 22px; background: #fff; flex-wrap: wrap; }
+.socialbot-footer > div { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+@media (max-width: 600px) {
+  .socialbot-header, .socialbot-body, .socialbot-footer { padding: 14px; }
+  .socialbot-split { grid-template-columns: 1fr; gap: 14px; }
+  .socialbot-compose { grid-row: 1; }
+  #socialbot-results { margin-bottom: 0; }
+}

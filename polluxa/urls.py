@@ -2,7 +2,7 @@ from django.conf import settings
 from django.urls import path, re_path
 from django.views.static import serve
 
-from workspace import views
+from workspace import socialbot, views
 
 
 def public_file(request, asset='index.html'):
@@ -20,6 +20,8 @@ urlpatterns = [
     path('api/disconnect', views.disconnect),
     path('api/posts', views.search_posts),
     path('api/replies', views.search_reply),
+    path('api/socialbot/posts', socialbot.posts),
+    path('api/socialbot/reply', socialbot.reply),
     path('api/publish', views.publish),
     path('api/inbox', views.inbox_status),
     path('api/inbox/track', views.track_post),

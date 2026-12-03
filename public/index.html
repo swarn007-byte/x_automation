@@ -7,13 +7,14 @@
   <title>Polluxa · X Workspace</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/agev0-library.css">
+  <link rel="stylesheet" href="/socialbot.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="shell bar">
       <div class="wordmark"><span class="brand-mark" aria-hidden="true">✦</span> Polluxa<span class="product">X Workspace</span></div>
-      <div class="account-group"><a class="button agev0-entry" href="/agev0.html">✦ Agev0 demo</a><button id="add-docs" class="agev0-entry" type="button" hidden>Add Docs</button><button id="create-post" class="primary" type="button" hidden>Create post</button><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
+      <div class="account-group"><a class="button agev0-entry" href="/agev0.html">✦ Agev0 demo</a><button id="add-docs" class="agev0-entry" type="button" hidden>Add Docs</button><button id="create-post" class="primary" type="button" hidden>Create post</button><button id="socialbot-toggle" class="agev0-entry" type="button" aria-haspopup="dialog" aria-controls="socialbot" hidden>SocialBot</button><button id="inbox-toggle" type="button" hidden aria-controls="inbox" aria-expanded="false">Inbox <span id="inbox-count" class="identity" hidden></span></button><div class="account" id="account"></div></div>
     </div>
   </header>
   <main class="shell">
@@ -121,6 +122,47 @@
           <button id="post-publish" type="submit" class="primary">Publish post</button>
         </footer>
       </form>
+    </dialog>
+    <dialog id="socialbot" aria-labelledby="socialbot-title">
+      <header class="socialbot-header">
+        <div>
+          <h2 id="socialbot-title">SocialBot</h2>
+          <p id="socialbot-identity"></p>
+        </div>
+        <button id="socialbot-close" type="button" aria-label="Close SocialBot">×</button>
+      </header>
+      <div class="socialbot-body">
+        <form id="socialbot-search">
+          <label for="socialbot-query">Hashtag or keyword</label>
+          <div class="field-row">
+            <input id="socialbot-query" maxlength="512" placeholder="#events" required autofocus>
+            <button class="primary" type="submit">Find posts</button>
+          </div>
+        </form>
+        <div class="socialbot-split">
+          <section aria-labelledby="socialbot-posts-title">
+            <div class="socialbot-section-head">
+              <h3 id="socialbot-posts-title">Select posts</h3>
+              <button id="socialbot-select" class="socialbot-compact" type="button" hidden>Select all</button>
+            </div>
+            <p id="socialbot-empty">Search recent posts to start a reply queue.</p>
+            <ul id="socialbot-results" aria-label="SocialBot posts"></ul>
+          </section>
+          <div class="socialbot-compose">
+            <label for="socialbot-message">Reply message</label>
+            <textarea id="socialbot-message" maxlength="280" placeholder="Write one reply for your selected posts"></textarea>
+            <p id="socialbot-hint">Choose posts from people who would welcome this reply.</p>
+          </div>
+        </div>
+      </div>
+      <footer class="socialbot-footer">
+        <p id="socialbot-status" role="status" aria-live="polite"></p>
+        <div>
+          <button id="socialbot-edit" type="button" hidden>Edit queue</button>
+          <button id="socialbot-review" class="primary" type="button" disabled>Review replies</button>
+          <button id="socialbot-send" class="primary" type="button" hidden>Send on X</button>
+        </div>
+      </footer>
     </dialog>
     <div id="inbox-toast" class="inbox-toast" hidden><button id="toast-open" type="button"></button><button id="toast-dismiss" type="button" aria-label="Dismiss notification">×</button></div>
     <p id="status" role="status" aria-live="polite">Loading workspace…</p>
