@@ -1,69 +1,55 @@
-# Polluxa X prototype
+# Polluxa X Workspace
 
-A standalone prototype for connecting an X account, finding recent posts, and publishing a user-approved reply from the result list.
+A local Django app for publishing X posts, keeping public replies together in Inbox, and drafting replies with Agev0. The browser interface uses HTML, CSS, and JavaScript. The Agev0 demo runs with sample data and needs no provider credentials.
 
-The connection screen shows both providers. Add either or both sets of credentials to the same local `.env`. Disconnect in the app to switch providers.
+## Run locally
 
-## Use Treg starter credit
+Use Python 3.12 or newer. If you already have a working `.env`, Django reads it from the repository root.
 
-1. Sign up at [Treg](https://treg.to/tools/x), verify your account, and check that starter credit is available. Treg advertises $1 for eligible new verified accounts without a card. Choose its hosted OAuth connection in [Connections](https://treg.to/app#connections) and authorize X.
-2. In your local `.env`, set `TREG_TOKEN` to your server-side Treg API token, and keep your existing `SESSION_SECRET`. If using a personal token with a team, also set `TREG_ORG` to the team slug. Keep one intended X connection in the configured workspace for this prototype.
-3. Run `npm ci` if dependencies are missing, then `npm start`. Open the same origin as `X_REDIRECT_URI` and select **Use Treg connection**. Confirm your handle before searching or publishing. Use **Authorize X in Treg** if you still need to complete consent.
-4. Treg meters live requests against its own balance. This local integration uses the pre-authorized workspace account. To revoke Treg's X authorization, disconnect it in Treg's Connections page.
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-[Treg REST API](https://treg.to/docs) · [Treg hosted X OAuth and billing](https://treg.to/tools/x)
+For a new setup, create the file and generate a session secret:
 
-## Connect a real X account
+```sh
+cp -n .env.example .env
+openssl rand -hex 32
+```
 
-Requires Node.js 22.13 or newer. Run `npm ci` to install dependencies.
+Set `SESSION_SECRET` in `.env` to the generated value. Start the app and open [http://localhost:3000](http://localhost:3000).
 
-1. Create an X Developer App with OAuth 2.0 User Authentication and Read and Write permissions. Register `http://localhost:3000/auth/x/callback` as the callback URL. Keep the browser origin and redirect URI consistent.
-2. Copy `.env.example` to `.env`. Set the X OAuth 2.0 Client ID, and the Client Secret for a confidential app. Set a random `SESSION_SECRET`, for example with `openssl rand -hex 32`.
-3. Run `npm start`, open http://localhost:3000, choose **Connect with X**, and authorize the test account. The app uses OAuth 2.0 with PKCE. Token access stays in the server session, which is in memory for this local prototype. Reconnect after expiration or restart.
-4. Search using a keyword or X query. The backend fetches one page of up to 10 posts from the last seven days.
-5. Open **Reply**, enter the text, and click **Publish on X**. For a live test, use a post whose author has explicitly mentioned your connected account and requested a response. X enforces final eligibility and may reject replies based on account permissions or platform rules.
+```sh
+python manage.py runserver 127.0.0.1:3000
+```
 
-The live path requires X API access and available credits. The app binds to loopback by default. The prototype has no automated reply sender. A reply is published only from the composer on explicit submission.
+Use the browser origin from `X_REDIRECT_URI`. If you change the bind port, update `PORT`, the callback URI, and the run command together. Reconnect your account after a server restart. The app is designed to run locally with one Django process.
 
-[X search reference](https://docs.x.com/x-api/posts/search-recent-posts) · [X reply restrictions](https://docs.x.com/x-api/posts/manage-tweets/integrate#post-creation-restrictions-self-serve)
+## Connect X
 
-## Inbox and notifications
+| Connection | Setup |
+| --- | --- |
+| Official X API | Set `X_CLIENT_ID` and the client's `X_CLIENT_SECRET` if applicable. Register `http://localhost:3000/auth/x/callback` in the X Developer App. Enable read and write, plus DMs if needed. Choose **Connect with X**. |
+| Treg | Authorize X in [Treg Connections](https://treg.to/app#connections). Set `TREG_TOKEN`. For a personal token used in a team, set `TREG_ORG` to the team slug. Choose **Use Treg connection** and confirm the handle. |
+| TwitterAPI.io | Set `TWITTERAPI_KEY`, `TWITTERAPI_HANDLE`, `TWITTERAPI_LOGIN_COOKIES`, and `TWITTERAPI_PROXY` for an account you control. Choose **Use TwitterAPI.io** for public search, publishing, and replies. |
 
-1. Post a comment from the same X account connected to Polluxa. The open Polluxa tab automatically looks for recent inbound replies to that account and checks they target one of its posts or comments.
-2. Click the notification or open **Inbox** when someone responds. To bring one of your existing X posts or replies into Inbox, paste its link under **Open an X post or reply** and choose **Open in Inbox**. This looks up the selected post for the Inbox without importing your older timeline into Agev0’s source index.
-3. Click **Enable DM inbox** to also check recent incoming one-to-one X messages. A DM can arrive from someone outside a tracked post. Existing recent DMs can appear on the first sync.
-4. Click a notification or inbox row to open the chat. **Follow** sends a follow request for that author. **Send on X** sends a public reply to the latest message or a DM to the same conversation. X can still reject a public reply or follow based on its rules.
+Use **Create post** to publish text, hashtags, and up to four JPEG, PNG, or WebP images of up to 5 MB each. Media upload requires the provider and account to allow it. Direct X users may need to reconnect to grant `media.write`.
 
-The inbox runs in the open Polluxa tab and checks roughly every 60 seconds when the tab is visible. It uses recent-search results and the latest DM events. No background notification runs when the site is closed. Tracking and conversation history are stored in memory for the current session; disconnecting or restarting clears them. Incoming DMs are not fetched until enabled. API reads may consume provider credits.
+With **Inbox** open, choose a post to see replies in one thread. Select **Reply** on a comment to target that exact comment. Use **Open in Inbox** to look up a specific X post or reply by link, or **Refresh replies** to check immediately. The visible tab also checks roughly once a minute. Provider permissions, search coverage, and credits determine which posts and replies can be fetched. The DM inbox is opt-in and requires Official X or Treg with the necessary access.
 
-Reconnect a direct X account to authorize the added DM and follow scopes. Enable Read, Write and Direct Messages in the X app settings when needed. Treg DM and follow actions depend on the scopes and endpoints available to the connected Treg account.
+## Agev0 drafts
 
-## Use TwitterAPI.io for public posts and replies
+Open **Agev0 demo** or [`/agev0.html`](http://localhost:3000/agev0.html) to try retrieval, draft review, and simulated sends. In a live Inbox thread, click **Draft with Agev0** beside a comment to see the retrieved excerpts and draft status. Agev0 uses the original post, parent reply when available, and matching sources from the connected account. **Send on X** publishes the reviewed reply.
 
-Set `TWITTERAPI_KEY`, `TWITTERAPI_HANDLE`, `TWITTERAPI_LOGIN_COOKIES`, and `TWITTERAPI_PROXY` in the ignored local `.env`, then restart and choose **Use TwitterAPI.io**. Use the vendor's documented posting session for an X account you control. The displayed handle comes from local configuration, so confirm the session belongs to that handle before sending. Polluxa sends the posting session and proxy only to TwitterAPI.io when you click **Publish on X**. Keep these credentials private and run this integration on loopback.
+Set `GROQ_API_KEY` for Groq. The default model is `llama-3.3-70b-versatile` and `AGEV0_GROQ_MODEL` overrides it. To use Grok, leave the Groq key unset and set `AGEV0_XAI_API_KEY` with an optional `AGEV0_XAI_MODEL`. A configured model receives the comment, its thread context, and the selected excerpts.
 
-Search returns up to 10 items from the provider's first page. This provider supports public search, posting, and public Inbox conversations. Use Official X API or Treg for DMs and Follow. Live posting depends on the provider, session, credits, and X accepting the reply. Follow the applicable [X automation rules](https://help.x.com/en/rules-and-policies/x-automation).
+## PostgreSQL and pgvector
 
-[TwitterAPI.io search docs](https://docs.twitterapi.io/api-reference/endpoint/tweet_advanced_search) · [TwitterAPI.io public reply docs](https://docs.twitterapi.io/api-reference/endpoint/create_tweet_v2)
+Set `AGEV0_DATABASE_URL` to a PostgreSQL database with pgvector to persist the source library, sync checkpoint, and public Inbox history per connected X account. Reuse your existing database URL when upgrading from Express. Django uses the existing Agev0 schema and initializes missing tables on first use. Session credentials and DM history stay in memory.
 
-## Publish a post and reply from Inbox
-
-- After connecting, select **Create post**. Write the post, add hashtags (for example `#SingaporeEvents`), and optionally attach up to four JPEG, PNG or WebP images (5 MB each). Choose **Publish post** to post from the selected account. The composer links to the published post on success.
-- Direct X users need to reconnect to authorize `media.write`. With Treg, the connected X account must grant access to media uploads. With TwitterAPI.io, the posting session and credits must cover media uploads and posting.
-- After publishing, select **Open Inbox** to see the post under **Waiting for reply**. Keep Polluxa open to check for replies automatically. Each of your posts has one Inbox thread with the replies your provider can access, including replies between commenters. Select **Reply** below a comment to respond to that exact comment on X. Protected replies may be unavailable to the connected account or the provider’s search. Likes and reposts have no reply target.
-- TwitterAPI.io now also supports public conversations in Inbox. DM and Follow actions remain available through Official X API or Treg. Conversation data still follows the local session lifetime.
-
-## Agev0 reply drafts
-
-Open **Agev0 demo** from the top bar or go to `/agev0.html`. The demo uses a small sample profile and runs the same retrieval code as the Inbox. It quotes its matched source, supports editing and simulated sends, and flags questions it cannot answer. It requires neither X credentials nor a model key.
-
-For live drafts, set `GROQ_API_KEY` in the ignored local `.env` and restart. Groq uses `llama-3.3-70b-versatile` by default, with an optional `AGEV0_GROQ_MODEL` override. If Groq is unset, Agev0 can use Grok via `AGEV0_XAI_API_KEY` and optional `AGEV0_XAI_MODEL`. Click **Draft with Agev0** below a comment to send that public comment, its immediate parent, and selected source excerpts to the configured model for drafting. Only an explicit **Send on X** publishes. Source excerpts and any edit are visible on the sent reply for the current session.
-
-Agev0 searches the current post and other posts available to the session. With Grok configured, it also tries to fetch up to 50 recent posts through Official X API or Treg. If the provider cannot serve those posts or you use TwitterAPI.io, it uses session posts. Profile posts are filtered by topic before ranking excerpts. Questions with insufficient evidence or a failed model request remain available for a manual reply.
-
-### Add Docs and persistent indexing
-
-Use PostgreSQL 17 with pgvector. One way to start a local database is:
+For a new local database, you can run PostgreSQL with Docker:
 
 ```sh
 agev0_db_password="$(openssl rand -hex 24)"
@@ -72,15 +58,31 @@ docker run -d --name agev0-postgres -p 127.0.0.1:5543:5432 \
   -e POSTGRES_USER=agev0 -e POSTGRES_DB=agev0 \
   -e POSTGRES_PASSWORD="$agev0_db_password" pgvector/pgvector:pg17
 export AGEV0_DATABASE_URL="postgresql://agev0:$agev0_db_password@127.0.0.1:5543/agev0"
-npm ci && npm start
 ```
 
-Use the same URL in your ignored local `.env` if you want to start from a different shell. Restart the existing container with `docker start agev0-postgres`. The named volume retains the index. Agev0 initializes its tables and the vector extension on the first index request. For an existing database, configure its URL and have pgvector enabled.
+You can also store the URL in the local `.env`. If the database already exists, the extension must be installed and the configured role must have access to the schema. The Django prototype also runs with session-only Inbox history when the database URL is empty.
 
-- Open **Add Docs** from the connected workspace or the local Agev0 demo. Upload a text-based PDF, DOCX, or UTF-8 TXT up to 5 MB. PDF excerpts keep page references, and DOCX and TXT preserve detected headings. The index stores extracted text and source labels for citations. **Remove** deletes that document’s indexed text.
-- A connected X account retains its library after restarting the app and reconnecting the same account. The demo library is separate and tied to its browser session. Try a TXT containing `Travel reimbursement is capped at 500 rupees.`, then draft a reply to the demo’s travel reimbursement question.
-- With PostgreSQL configured, Polluxa also saves public Inbox threads and restores them for the same X account, including when a provider request fails. Inbox history is stored separately from Agev0’s source index. DM history stays in the current session.
-- An optional X post ID restricts a live uploaded document to that post’s thread. With Official X API or Treg, Polluxa checks for newly authored posts and replies about once a minute while the tab is visible. The first connection starts a checkpoint at connection time. Later connections resume the handle’s saved checkpoint. Existing chunks remain in PostgreSQL, and the sync adds only new post IDs. New root posts appear in Inbox even before they have replies. Authored replies are evidence scoped to their original conversation.
-- Incoming comments appear in Inbox as the provider returns them. Use **Draft with Agev0** to run retrieval for a specific comment, then review the response before sending.
-- With a database configured, keyword retrieval works without extra services. For hybrid retrieval, set `AGEV0_EMBED_URL` to an OpenAI-compatible embeddings endpoint serving `intfloat/multilingual-e5-small` (384 dimensions). Agev0 sends passages and contextual queries to that endpoint. It combines keyword and pgvector results before selecting evidence. Upload a previously indexed document again to add its missing embeddings. If the endpoint is unavailable, documents remain searchable by keyword.
-- Live model drafting uses the selected excerpts as model input. The demo drafts from its retrieved excerpts locally. Both flows let the user review and edit before a send.
+- **Add Docs** accepts text-based PDF, DOCX, and UTF-8 TXT files up to 5 MB. A live document can be scoped to one X post ID. Demo documents use a separate library scoped to the browser session.
+- The first connection for an account with no checkpoint starts from its connection time. Later connections use its stored checkpoint. Qualifying new X posts and authored replies are added by post ID, and existing indexed sources are retained. A reply written by the connected account is scoped to its conversation.
+- Keyword retrieval works with PostgreSQL alone. Set `AGEV0_EMBED_URL` to an OpenAI-compatible embedding endpoint serving `intfloat/multilingual-e5-small` (384 dimensions) for hybrid keyword and vector retrieval.
+
+## Verify the app
+
+```sh
+SESSION_SECRET=local-check python manage.py check
+SESSION_SECRET=local-check python manage.py test workspace
+```
+
+The tests cover the Django API with simulated provider responses. Live API access depends on the account and configured providers.
+
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| [`manage.py`](manage.py) | Django command-line entry point. |
+| [`requirements.txt`](requirements.txt) | Python runtime dependencies. |
+| [`.env.example`](.env.example) | Local configuration template. |
+| [`.gitignore`](.gitignore) | Excludes local secrets, environments, and generated files. |
+| [`polluxa/`](polluxa/README.md) | Django configuration, routing, and WSGI. |
+| [`workspace/`](workspace/README.md) | Providers, Inbox, draft generation, documents, storage, and tests. |
+| [`public/`](public/README.md) | Browser pages, styles, and scripts. |
