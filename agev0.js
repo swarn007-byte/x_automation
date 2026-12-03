@@ -40,6 +40,9 @@ export function retrieveSources({ comment, parent, post, profile }) {
     .map(({ score, ...source }, index) => ({ ...source, key: String(index + 1) }));
 }
 
+const groqChatModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
+let groqRecovery;
+
 export function draftProvider() {
   const groq = process.env.GROQ_API_KEY?.trim();
   if (groq) return { name: 'Groq', key: groq, endpoint: 'https://api.groq.com/openai/v1/chat/completions',
@@ -47,6 +50,24 @@ export function draftProvider() {
   const grok = process.env.AGEV0_XAI_API_KEY?.trim();
   if (grok) return { name: 'Grok', key: grok, endpoint: 'https://api.x.ai/v1/chat/completions',
     model: process.env.AGEV0_XAI_MODEL?.trim() || 'grok-4-1-fast-non-reasoning' };
+}
+
+async function findGroqBackup(provider, rejectedModel) {
+  const response = await fetch('https://api.groq.com/openai/v1/models', {
+    headers: { Authorization: 'Bearer ' + provider.key },
+    redirect: 'error', signal: AbortSignal.timeout(5000)
+  });
+  if (!response.ok) {
+    throw Object.assign(Error('Groq model list returned HTTP ' + response.status), { httpStatus: response.status });
+  }
+  const body = await response.json().catch(() => null);
+  if (!Array.isArray(body?.data)) throw Error('Groq returned an unreadable model list');
+  const available = new Set(body.data.filter(entry => entry?.active !== false).map(entry => entry?.id));
+  const model = [provider.model, ...groqChatModels].find(id => id !== rejectedModel && available.has(id));
+  if (!model) throw Error(available.has(rejectedModel)
+    ? 'Groq lists the model, but rejected its chat request. No supported backup was listed'
+    : 'Groq did not list the requested model or a supported backup for this key');
+  return { model, requestedWasListed: available.has(rejectedModel) };
 }
 
 async function writeDraft({ comment, parent, post, sources }, { endpoint, key, model }) {
@@ -135,19 +156,34 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
   }
 
   let result;
-  let model = provider.model;
+  const saved = groqRecovery;
+  let model = provider.name === 'Groq' && saved?.key === provider.key && saved.requested === provider.model &&
+    saved.expires > Date.now() ? saved.model : provider.model;
+  let diagnostic;
   try {
     try {
-      result = await writeDraft({ comment, parent, post, sources }, provider);
-    } catch (error) {
-      const backup = provider.model === 'llama-3.1-8b-instant' ? 'llama-3.3-70b-versatile' : 'llama-3.1-8b-instant';
-      if (provider.name !== 'Groq' || (error.httpStatus !== 404 && !error.modelUnavailable)) throw error;
-      model = backup;
       result = await writeDraft({ comment, parent, post, sources }, { ...provider, model });
+    } catch (error) {
+      if (provider.name !== 'Groq' || (error.httpStatus !== 404 && !error.modelUnavailable)) throw error;
+      let backup;
+      try {
+        backup = await findGroqBackup(provider, model);
+      } catch (discoveryError) {
+        diagnostic = discoveryError.message;
+        throw error;
+      }
+      diagnostic = backup.requestedWasListed
+        ? 'Groq listed the initial model but declined its chat request. Trying a listed backup.'
+        : 'Groq did not list the initial model for this key. Trying a listed backup.';
+      model = backup.model;
+      result = await writeDraft({ comment, parent, post, sources }, { ...provider, model });
+      groqRecovery = { key: provider.key, requested: provider.model, model, expires: Date.now() + 5 * 60_000 };
     }
   } catch (error) {
     const status = error.httpStatus ? ' (HTTP ' + error.httpStatus + ')' : '';
-    return trace(localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources },
+    const fallback = localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources };
+    if (diagnostic) fallback.notice = diagnostic;
+    return trace(fallback,
       provider.name + ' request failed' + status + ' · ' + model + ' · Local drafting attempted');
   }
   const text = typeof result?.reply === 'string' ? result.reply.trim() : '';
@@ -156,7 +192,7 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
     return trace(localDraft() || { status: 'review', reason: 'Agev0 did not generate a usable draft. You can review the source excerpts below.', sources },
       provider.name + ' returned no usable draft · Local drafting attempted');
   }
-  return trace({ status: 'draft', method: provider.name.toLowerCase(), text, sources: used, ...(!used.length && {
-    notice: provider.name + ' did not cite a specific excerpt. Verify this draft before sending.'
-  }) }, 'Sent these excerpts to ' + provider.name + ' · ' + model);
+  const notices = [diagnostic, !used.length && provider.name + ' did not cite a specific excerpt. Verify this draft before sending.'].filter(Boolean);
+  return trace({ status: 'draft', method: provider.name.toLowerCase(), text, sources: used,
+    ...(notices.length && { notice: notices.join(' ') }) }, 'Sent these excerpts to ' + provider.name + ' · ' + model);
 }
