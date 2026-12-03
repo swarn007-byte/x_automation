@@ -75,12 +75,30 @@ async function writeDraft({ comment, parent, post, sources }, { endpoint, key, m
       ]
     })
   });
-  if (!response.ok) throw Object.assign(Error('Draft provider request failed'), { httpStatus: response.status });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const modelUnavailable = ['model_not_found', 'model_decommissioned'].includes(body?.error?.code);
+    throw Object.assign(Error('Draft provider request failed'), { httpStatus: response.status, modelUnavailable });
+  }
   return JSON.parse((await response.json()).choices[0].message.content);
 }
 
 function sourceDraft(comment, root, sources, demo) {
   const question = comment.text.replace(/@\w+/g, '').replace(/\bdeatils\b/gi, 'details').trim();
+  const locationChoice = question.match(/^(?:where(?:\s+is\s+(?:it|the event))?|which (?:location|city|venue))\s*[:,?–-]?\s*(.+?)\s+or\s+(.+?)[?!.\s]*$/i);
+  if (root && locationChoice) {
+    const options = locationChoice.slice(1).map(option => words(option));
+    const postWords = words(root.excerpt);
+    const matches = options.map(option => option.size > 0 && overlap(option, postWords) === option.size);
+    if (matches.filter(Boolean).length === 1) {
+      const match = options[matches.indexOf(true)];
+      const excerpt = sentences(root.excerpt).find(text => overlap(match, words(text)) === match.size);
+      if (excerpt) {
+        const text = 'The post says: ' + excerpt;
+        if (twitterText.parseTweet(text).valid) return { status: 'draft', method: 'extractive', text, sources: [root] };
+      }
+    }
+  }
   if (root && /^(?:please\s+)?(?:(?:give|share|send|more)\s+)?(?:me\s+)?(?:more\s+)?(?:the\s+)?(?:details|info|information)[?!.\s]*$|^tell me more[?!.\s]*$/i.test(question)) {
     const text = 'Here’s what we shared: ' + root.excerpt;
     if (twitterText.parseTweet(text).valid) return { status: 'draft', method: 'extractive', text, sources: [root] };
@@ -117,12 +135,20 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
   }
 
   let result;
+  let model = provider.model;
   try {
-    result = await writeDraft({ comment, parent, post, sources }, provider);
+    try {
+      result = await writeDraft({ comment, parent, post, sources }, provider);
+    } catch (error) {
+      const backup = provider.model === 'llama-3.1-8b-instant' ? 'llama-3.3-70b-versatile' : 'llama-3.1-8b-instant';
+      if (provider.name !== 'Groq' || (error.httpStatus !== 404 && !error.modelUnavailable)) throw error;
+      model = backup;
+      result = await writeDraft({ comment, parent, post, sources }, { ...provider, model });
+    }
   } catch (error) {
     const status = error.httpStatus ? ' (HTTP ' + error.httpStatus + ')' : '';
     return trace(localDraft() || { status: 'review', reason: 'The draft service is unavailable. You can still use the matched sources.', sources },
-      provider.name + ' request failed' + status + ' · Local drafting attempted');
+      provider.name + ' request failed' + status + ' · ' + model + ' · Local drafting attempted');
   }
   const text = typeof result?.reply === 'string' ? result.reply.trim() : '';
   const used = Array.isArray(result?.sources) ? sources.filter(source => result.sources.includes(source.key)) : [];
@@ -132,5 +158,5 @@ export async function draftReply({ comment, parent, post, profile, indexed = [],
   }
   return trace({ status: 'draft', method: provider.name.toLowerCase(), text, sources: used, ...(!used.length && {
     notice: provider.name + ' did not cite a specific excerpt. Verify this draft before sending.'
-  }) }, 'Sent these excerpts to ' + provider.name);
+  }) }, 'Sent these excerpts to ' + provider.name + ' · ' + model);
 }
